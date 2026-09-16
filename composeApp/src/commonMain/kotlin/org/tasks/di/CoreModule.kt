@@ -1,5 +1,6 @@
 package org.tasks.di
 
+import androidx.datastore.preferences.core.Preferences
 import com.todoroo.astrid.alarms.AlarmCalculator
 import com.todoroo.astrid.alarms.AlarmService
 import com.todoroo.astrid.repeats.RepeatTaskHelper
@@ -411,6 +412,16 @@ val coreModule: Module =
 
                 override suspend fun setTimePickerInputMode(value: Boolean) =
                     tasksPreferences.set(TasksPreferences.timePickerInputMode, value)
+
+                override suspend fun getBoolean(
+                    key: Preferences.Key<Boolean>,
+                    defaultValue: Boolean,
+                ): Boolean = tasksPreferences.get(key, defaultValue)
+
+                override suspend fun setBoolean(
+                    key: Preferences.Key<Boolean>,
+                    value: Boolean,
+                ) = tasksPreferences.set(key, value)
             }
         }
         factory<CalendarHelper> { object : CalendarHelper {} }
@@ -717,9 +728,15 @@ val coreModule: Module =
         }
         viewModelOf(::AppViewModel)
         viewModelOf(::AddAccountViewModel)
+        factory<SignInHandler> {
+            TasksOrgAccountSignInHandler(
+                delegate = get(PlatformSignInHandler),
+                caldavDao = get(),
+            )
+        }
         viewModel {
             SignInSessionViewModel(
-                signInHandler = lazy { get(named("platformSignInHandler")) },
+                signInHandler = lazy { get<SignInHandler>() },
                 purchaseState = get(),
                 reporting = get(),
             )
@@ -942,5 +959,6 @@ internal fun String.orNull(): String? = takeIf { it.isNotBlank() }
 
 internal val PlatformSignInHandler = named("platformSignInHandler")
 internal val SignInOAuthClient = named("signInOAuthClient")
+internal val NativeAuthorizers = named("nativeAuthorizers")
 
 expect fun platformModule(): Module
