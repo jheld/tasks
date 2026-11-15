@@ -128,6 +128,7 @@ import org.tasks.viewmodel.SubscriptionOnboardingViewModel
 import org.tasks.viewmodel.TagSettingsViewModel
 import org.tasks.viewmodel.TaskDefaultsViewModel
 import org.tasks.viewmodel.TaskEditViewModel
+import org.tasks.viewmodel.TaskListOptionsViewModel
 import org.tasks.viewmodel.TaskListViewModel
 import org.tasks.viewmodel.TasksAccountViewModel
 
@@ -828,6 +829,11 @@ val coreModule: Module =
         viewModel {
             MainSettingsViewModel(
                 platformConfiguration = get(),
+            )
+        }
+        viewModel {
+            TaskListOptionsViewModel(
+                appPreferences = get(),
             )
         }
         viewModel {
