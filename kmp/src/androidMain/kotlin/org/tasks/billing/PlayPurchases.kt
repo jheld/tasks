@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-class PlayPurchases(
+open class PlayPurchases(
     private val store: PlayPurchaseStore,
     private val verifier: PlayPurchaseVerifier,
 ) {
@@ -31,23 +31,23 @@ class PlayPurchases(
     private var storeRead = false
 
     private val _state = MutableStateFlow(State())
-    val state: StateFlow<State> = _state.asStateFlow()
+    open val state: StateFlow<State> = _state.asStateFlow()
 
-    val updates: Flow<Unit> = _state.map { }
+    open val updates: Flow<Unit> = _state.map { }
 
-    val subscription: Flow<PlayPurchase?> =
+    open val subscription: Flow<PlayPurchase?> =
         _state.map { it.subscription }.distinctUntilChanged()
 
-    val hasPro: Boolean get() = _state.value.hasPro
+    open val hasPro: Boolean get() = _state.value.hasPro
 
-    val purchasedThemes: Boolean get() = _state.value.purchasedThemes
+    open val purchasedThemes: Boolean get() = _state.value.purchasedThemes
 
-    val needingAcknowledgement: List<PlayPurchase>
+    open val needingAcknowledgement: List<PlayPurchase>
         get() = _state.value.purchases.values.filter { it.needsAcknowledgement }
 
-    fun get(sku: String): PlayPurchase? = _state.value.purchases[sku]
+    open fun get(sku: String): PlayPurchase? = _state.value.purchases[sku]
 
-    suspend fun load() = mutations.withLock {
+    open suspend fun load() = mutations.withLock {
         if (storeRead) {
             return@withLock
         }
@@ -55,11 +55,11 @@ class PlayPurchases(
         _state.value = State(store.load().verified())
     }
 
-    suspend fun replaceAll(items: List<PlayPurchase>) = mutations.withLock {
+    open suspend fun replaceAll(items: List<PlayPurchase>) = mutations.withLock {
         update(items.verified())
     }
 
-    suspend fun add(items: List<PlayPurchase>): List<PlayPurchase> = mutations.withLock {
+    open suspend fun add(items: List<PlayPurchase>): List<PlayPurchase> = mutations.withLock {
         val verified = items.verified()
         update(_state.value.purchases + verified)
         verified.values.toList()

@@ -15,7 +15,7 @@ import org.tasks.http.KtorClientFactory
 import org.tasks.http.jsonBody
 import org.tasks.http.withClient
 
-class GitHubSponsorVerifier(
+open class GitHubSponsorVerifier(
     private val httpClientFactory: KtorClientFactory,
     private val serverEnvironment: TasksServerEnvironment,
     private val purchaseEntitlement: PurchaseEntitlement,
@@ -40,7 +40,7 @@ class GitHubSponsorVerifier(
         val formatted_price: String? = null,
     )
 
-    suspend fun verify(
+    open suspend fun verify(
         code: String,
         redirectUri: String,
     ): GitHubSponsorClient.VerifyResult = withContext(Dispatchers.IO) {
