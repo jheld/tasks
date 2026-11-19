@@ -6,8 +6,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.tasks.auth.HeldPurchaseClaim
 import org.tasks.caldav.CaldavClientFactory
+import org.tasks.caldav.StripeSubscriptionResult
 import org.tasks.caldav.TasksAccountClient
 import org.tasks.caldav.TasksAccountDataRepository
+import org.tasks.caldav.TasksAccountResponse
 import org.tasks.data.dao.CaldavDao
 import org.tasks.data.dao.tasksAccount
 import org.tasks.data.entity.CaldavAccount
@@ -15,7 +17,9 @@ import org.tasks.data.entity.CaldavAccount
 sealed interface ClaimOutcome {
     data object Claimed : ClaimOutcome
 
-    data class InUse(val existingAccount: String) : ClaimOutcome
+    data class InUse(
+        val existingAccount: String,
+    ) : ClaimOutcome
 
     data object Unauthorized : ClaimOutcome
 
@@ -36,40 +40,51 @@ class TasksAccountClaimer<R : Any>(
     private val send: suspend (TasksAccountClient, String) -> R,
     private val failed: R,
     private val outcome: (R) -> ClaimOutcome,
+    private val provider: String = TasksAccountResponse.PROVIDER_STRIPE,
+    private val alreadyHeld: (TasksAccountResponse) -> Boolean = { _ -> false },
 ) {
     private val logger = Logger.withTag(tag)
     private val claims = Mutex()
 
-    suspend fun claimHeld(username: String, token: String, receipt: ClaimReceipt): HeldPurchaseClaim {
+    suspend fun claimHeld(
+        username: String,
+        token: String,
+        receipt: ClaimReceipt,
+    ): HeldPurchaseClaim {
         val factory = clientFactory ?: return HeldPurchaseClaim.NotClaimed
         if (!receipt.cloud) {
             return HeldPurchaseClaim.NotClaimed
         }
-        val result = try {
-            claims.withLock {
-                factory.forTasksCredentials(username, token).use { send(it, receipt.token) }
+        val result =
+            try {
+                claims.withLock {
+                    factory.forTasksCredentials(username, token).use { send(it, receipt.token) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.e(e) { "Failed to claim the purchase at sign-in" }
+                return HeldPurchaseClaim.NotClaimed
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            logger.e(e) { "Failed to claim the purchase at sign-in" }
-            return HeldPurchaseClaim.NotClaimed
-        }
         return when (val outcome = outcome(result)) {
             ClaimOutcome.Claimed -> {
                 logger.i { "Claimed at sign-in" }
                 HeldPurchaseClaim.Claimed
             }
-            is ClaimOutcome.InUse -> if (receipt.covers) {
-                logger.i { "The subscription held here funds ${outcome.existingAccount}" }
-                HeldPurchaseClaim.CoveringAnotherAccount(outcome.existingAccount)
-            } else {
-                logger.i {
-                    "A receipt that covers nothing funds ${outcome.existingAccount}, " +
-                        "signing in without it"
+
+            is ClaimOutcome.InUse -> {
+                if (receipt.covers) {
+                    logger.i { "The subscription held here funds ${outcome.existingAccount}" }
+                    HeldPurchaseClaim.CoveringAnotherAccount(outcome.existingAccount)
+                } else {
+                    logger.i {
+                        "A receipt that covers nothing funds ${outcome.existingAccount}, " +
+                            "signing in without it"
+                    }
+                    HeldPurchaseClaim.NotClaimed
                 }
-                HeldPurchaseClaim.NotClaimed
             }
+
             else -> {
                 logger.w { "Not claimed at sign-in: $result" }
                 HeldPurchaseClaim.NotClaimed
@@ -90,33 +105,43 @@ class TasksAccountClaimer<R : Any>(
         }
     }
 
+    suspend fun claimIfMissing(receipt: ClaimReceipt): StripeSubscriptionResult? {
+        if (!receipt.cloud) {
+            return null
+        }
+        logger.i { "Claiming stored purchase if missing" }
+        return post(receipt) as? StripeSubscriptionResult
+    }
+
     private suspend fun post(receipt: ClaimReceipt): R? {
         if (!receipt.cloud) {
             return null
         }
         val factory = clientFactory ?: return null
         val account = tasksAccount() ?: return null
-        val result = claims.withLock {
-            val result = try {
-                factory.forTasksAccount(account).use { send(it, receipt.token) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logger.e(e) { "Failed to claim the purchase" }
-                failed
-            }
-            logger.i { "Claim: $result" }
-            try {
-                if (outcome(result) == ClaimOutcome.Unauthorized) {
-                    caldavDao.setError(account.id, CaldavAccount.ERROR_UNAUTHORIZED)
+        val result =
+            claims.withLock {
+                val result =
+                    try {
+                        factory.forTasksAccount(account).use { send(it, receipt.token) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logger.e(e) { "Failed to claim the purchase" }
+                        failed
+                    }
+                logger.i { "Claim: $result" }
+                try {
+                    if (outcome(result) == ClaimOutcome.Unauthorized) {
+                        caldavDao.setError(account.id, CaldavAccount.ERROR_UNAUTHORIZED)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logger.e(e) { "Failed to record the claim on the account" }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                logger.e(e) { "Failed to record the claim on the account" }
+                result
             }
-            result
-        }
         if (outcome(result) == ClaimOutcome.Claimed) {
             try {
                 accountData?.fetchAndCache(account)
@@ -129,12 +154,13 @@ class TasksAccountClaimer<R : Any>(
         return result
     }
 
-    private suspend fun tasksAccount(): CaldavAccount? = try {
-        caldavDao.tasksAccount()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        logger.e(e) { "Failed to read the Tasks.org account" }
-        null
-    }
+    private suspend fun tasksAccount(): CaldavAccount? =
+        try {
+            caldavDao.tasksAccount()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            logger.e(e) { "Failed to read the Tasks.org account" }
+            null
+        }
 }

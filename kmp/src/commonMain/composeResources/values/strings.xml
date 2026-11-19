@@ -362,6 +362,7 @@
     <string name="subscription_active_elsewhere">You already have an active subscription somewhere else.</string>
     <string name="error_billing_unavailable">Billing isn't available right now. Please try again later.</string>
     <string name="error_github_verification_failed">Verification failed. Please try again.</string>
+    <string name="error_account_in_use">Account is already in use</string>
     <string name="pricing_cloud_description">Unlock all in-app features and connect to Tasks.org Cloud sync.</string>
     <string name="pricing_nyp_description">Choose your own subscription price. Unlocks all in-app features.</string>
     <string name="pricing_custom">Custom</string>

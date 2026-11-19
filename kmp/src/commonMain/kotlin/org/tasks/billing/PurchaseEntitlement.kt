@@ -37,7 +37,7 @@ import org.tasks.sync.SyncSource
 import org.tasks.time.DateTimeUtils2.currentTimeMillis
 import kotlin.io.encoding.Base64
 
-class PurchaseEntitlement(
+open class PurchaseEntitlement(
     dataDir: String,
     encryption: Encryption,
     private val httpClientFactory: KtorClientFactory,
@@ -60,19 +60,19 @@ class PurchaseEntitlement(
     private var lapsedReceipt: String? = null
 
     private val _hasPro = MutableStateFlow(false)
-    val hasPro: StateFlow<Boolean> = _hasPro.asStateFlow()
+    open val hasPro: StateFlow<Boolean> = _hasPro.asStateFlow()
 
     private val _sku = MutableStateFlow<String?>(null)
-    val sku: StateFlow<String?> = _sku.asStateFlow()
+    open val sku: StateFlow<String?> = _sku.asStateFlow()
 
     private val _formattedPrice = MutableStateFlow<String?>(null)
-    val formattedPrice: StateFlow<String?> = _formattedPrice.asStateFlow()
+    open val formattedPrice: StateFlow<String?> = _formattedPrice.asStateFlow()
 
     private val _terms = MutableStateFlow<PurchaseTerms?>(null)
-    val terms: StateFlow<PurchaseTerms?> = _terms.asStateFlow()
+    open val terms: StateFlow<PurchaseTerms?> = _terms.asStateFlow()
 
     private val _provider = MutableStateFlow<EntitlementProvider?>(null)
-    val provider: StateFlow<EntitlementProvider?> = _provider.asStateFlow()
+    open val provider: StateFlow<EntitlementProvider?> = _provider.asStateFlow()
 
     val coveredBy: Flow<EntitlementProvider?> =
         combine(_hasPro, _provider) { hasPro, provider -> provider.takeIf { hasPro } }
@@ -176,9 +176,9 @@ class PurchaseEntitlement(
             Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL)
     }
 
-    suspend fun getJwt(): String? = (load() as? LoadResult.Loaded)?.entitlement?.jwt
+    open suspend fun getJwt(): String? = (load() as? LoadResult.Loaded)?.entitlement?.jwt
 
-    suspend fun heldReceipt(): HeldReceipt? {
+    open suspend fun heldReceipt(): HeldReceipt? {
         val stored = (load() as? LoadResult.Loaded)?.entitlement ?: return null
         val exp = parsePayload(stored.jwt)?.exp
         return HeldReceipt(
@@ -191,11 +191,11 @@ class PurchaseEntitlement(
         )
     }
 
-    fun initialize() = scope.launch { checkLock.withLock { check() } }
+    open fun initialize() = scope.launch { checkLock.withLock { check() } }
 
-    suspend fun restore(): Boolean = checkLock.withLock { check(refresh = false) }
+    open suspend fun restore(): Boolean = checkLock.withLock { check(refresh = false) }
 
-    suspend fun checkTier(): Boolean = checkLock.withLock {
+    open suspend fun checkTier(): Boolean = checkLock.withLock {
         val stored = (load() as? LoadResult.Loaded)?.entitlement ?: return@withLock false
         val checked = callCheck(stored) ?: return@withLock false
         val provider = checked.provider.toProvider() ?: stored.provider
@@ -252,7 +252,7 @@ class PurchaseEntitlement(
         ).orNull()
     }
 
-    suspend fun awaitReady(): Boolean {
+    open suspend fun awaitReady(): Boolean {
         val answered = withTimeoutOrNull(readyTimeoutMillis) { checkLock.withLock { check() } }
         if (answered == null) {
             logger.e { "Timed out checking entitlement" }
@@ -304,12 +304,12 @@ class PurchaseEntitlement(
         return outcome != RefreshOutcome.UNANSWERED
     }
 
-    suspend fun retryRefresh(): Boolean = checkLock.withLock {
+    open suspend fun retryRefresh(): Boolean = checkLock.withLock {
         val stored = (load() as? LoadResult.Loaded)?.entitlement ?: return@withLock false
         attemptRefresh(stored) == RefreshOutcome.RENEWED
     }
 
-    suspend fun storeEntitlement(
+    open suspend fun storeEntitlement(
         jwt: String,
         refreshToken: String?,
         sku: String? = null,

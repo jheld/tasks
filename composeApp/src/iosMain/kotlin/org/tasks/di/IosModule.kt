@@ -51,6 +51,14 @@ import org.tasks.billing.installedAppStore
 import org.tasks.billing.maybeTriggerCloudOnboarding
 import org.tasks.billing.unlockSource
 import org.tasks.billing.EntitlementSubscriptionProvider
+<<<<<<< HEAD
+=======
+import org.tasks.billing.FakePurchaseEntitlement
+import org.tasks.billing.FakeSubscriptionProvider
+import org.tasks.billing.GitHubSponsorClient
+import org.tasks.billing.GitHubSponsorOAuthClient
+import org.tasks.billing.GitHubSponsorVerifier
+>>>>>>> 577cab7478 (WIP fake purchase, supporter, hasPro)
 import org.tasks.billing.PurchaseEntitlement
 import org.tasks.billing.SubscriptionProvider
 import org.tasks.billing.debugProFlow
@@ -104,6 +112,7 @@ internal val documentsPath: String by lazy {
     url.path ?: error("no Documents directory")
 }
 
+<<<<<<< HEAD
 actual fun platformModule(): Module = module {
     single {
         PlatformConfiguration(
@@ -168,8 +177,84 @@ actual fun platformModule(): Module = module {
             httpClientFactory = get(),
             tokenStore = OAuthTokenStore(
                 encryption = get(),
+=======
+actual fun platformModule(): Module =
+    module {
+        single {
+            PlatformConfiguration(
+                versionCode = TasksBuildConfig.VERSION_CODE,
+                supportsCaldav = true,
+                supportsGoogleTasks = true,
+                supportsNotifications = false,
+                supportsLogExport = true,
+                billingProvider = BillingProvider.STRIPE,
+                appStore = AppStore.APP_STORE,
+                supportsPlayLinkRestore = true,
+            )
+        }
+        single<LogExporter> { IosLogExporter(fileLogWriter) }
+        single<Reporting>(createdAtStart = true) {
+            IosReporting(
+                tasksPreferences = get(),
+                crashlytics = crashlyticsInstalled,
+                analytics = installedAnalytics,
+                posthogKey = IosBuildConfig.POSTHOG_KEY,
+            )
+        }
+        single<Analytics> { get<Reporting>() }
+        single<Database> {
+            Room
+                .databaseBuilder<Database>(name = "$documentsPath/${Database.NAME}")
+                .setBundledDriver()
+                .addMigrations(*CommonMigrations.all)
+                .addCallback(Database.CALLBACK)
+                .build()
+        }
+        single { TasksPreferences(createDataStore { "$documentsPath/$dataStoreFileName" }) }
+        factory { Upgrader(get(), get(), CommonUpgrades.all(get(), get(), get())) }
+        factory { FileStorage(documentsPath) }
+        factoryOf(::VtodoCache)
+        single<Encryption> { SecureEnclaveEncryption() }
+        single<KtorClientFactory> { DarwinKtorClientFactory() }
+        factory<CaldavClientProvider> { CaldavClientProvider(get(), get(), get(), get(), get()) }
+        single {
+            ApnsTokenProvider(
+                tasksPreferences = get(),
+                installId = get(),
+                scope = get(),
+                pushTokenManager = { get() },
+                sseClient = { get() },
+            )
+        }
+        single {
+            SseClient(
+                scope = get(),
+                backgroundWork = get(),
+>>>>>>> 577cab7478 (WIP fake purchase, supporter, hasPro)
                 caldavDao = get(),
+                encryption = get(),
+                environment = get(),
+                httpClientFactory = get(),
+                token = { get<FcmTokenProvider>().getToken() },
+            )
+        }
+        single<FcmTokenProvider> { get<ApnsTokenProvider>() }
+        factory<CaldavClientFactory> { get<CaldavClientProvider>() }
+        single {
+            val factory = get<KtorClientFactory>()
+            TasksOAuthClient { factory.newClient { oauthDefaults() } }
+        }
+        single {
+            TasksOAuthSignIn(
+                caldavDao = get(),
+                encryption = get(),
+                serverEnvironment = get(),
+                clientFactory = get(),
+                purchaseClaim = get(),
+                pushTokenManager = get(),
+                analytics = get<Reporting>(),
                 oauthClient = get(),
+<<<<<<< HEAD
                 refreshWhenExpiryUnknown = false,
             ),
         )
@@ -280,64 +365,164 @@ actual fun platformModule(): Module = module {
             }
             pass.accounts(CaldavAccount.TYPE_GOOGLE_TASKS).forEach { account ->
                 get<GoogleTasksAccountSynchronizer>().sync(account, hasPro = pass.googleTasksPro)
+=======
+                redirect = get(),
+                nativeAuthorizers = mapOf(OAuthProvider.APPLE to AppleAuthorizer(get(), get())),
+            )
+        }
+        single {
+            KtorGoogleTasksApiFactory(
+                httpClientFactory = get(),
+                tokenStore =
+                    OAuthTokenStore(
+                        encryption = get(),
+                        caldavDao = get(),
+                        oauthClient = get(),
+                        refreshWhenExpiryUnknown = false,
+                    ),
+            )
+        }
+        factory {
+            GoogleTasksAccountSynchronizer(
+                caldavDao = get(),
+                taskDao = get(),
+                dirtyDao = get(),
+                taskSaver = get(),
+                reporting = get(),
+                googleTaskDao = get(),
+                defaultListProvider = get(),
+                refreshBroadcaster = get(),
+                taskDeleter = get(),
+                alarmDao = get(),
+                appPreferences = get(),
+                repeatTaskHelper = get(),
+                taskCompleter = get(),
+                createTask = { TaskCreator().createBlankTask() },
+                credentials = OAuthTokenAccountAccess,
+                api = { account -> get<KtorGoogleTasksApiFactory>().forAccount(account) },
+            )
+        }
+        viewModel { params ->
+            GoogleTaskListSettingsViewModel(
+                caldavDao = get(),
+                taskDeleter = get(),
+                reporting = get(),
+                purchaseState = get(),
+                invokerFactory = { account -> get<KtorGoogleTasksApiFactory>().forAccount(account) },
+                isDark = params.get(),
+                account = params.get(),
+                calendar = params.get(),
+            )
+        }
+        factory<SignInHandler>(PlatformSignInHandler) {
+            OAuthSignInHandler(
+                signIn = get<TasksOAuthSignIn>(),
+                oauthPlatforms = setOf(Platform.TASKS_ORG, Platform.GOOGLE_TASKS),
+            )
+        }
+        single<PurchaseEntitlement> {
+            FakePurchaseEntitlement(
+                dataDir = documentsPath,
+                encryption = get(),
+                httpClientFactory = get(),
+                serverEnvironment = get(),
+                scope = get(),
+                json = get(),
+                syncAdapters = { get() },
+            )
+        }
+        single<OAuthRedirect> { AuthSessionRedirect(authenticate = ::authenticate) }
+        single<GitHubSponsorClient> {
+            GitHubSponsorOAuthClient(
+                verify = get<GitHubSponsorVerifier>()::verify,
+                redirect = get(),
+            )
+        }
+        single<SubscriptionProvider> { FakeSubscriptionProvider() }
+        single {
+            SyncRunner(get(), get(), get(), { get() }) { pass ->
+                val synchronizer = get<CaldavSynchronizer>()
+                pass.accounts(CaldavAccount.TYPE_CALDAV, CaldavAccount.TYPE_TASKS).forEach { account ->
+                    synchronizer.sync(account, hasPro = pass.hasPro)
+                }
+                pass.accounts(CaldavAccount.TYPE_GOOGLE_TASKS).forEach { account ->
+                    get<GoogleTasksAccountSynchronizer>().sync(account, hasPro = pass.googleTasksPro)
+                }
+>>>>>>> 577cab7478 (WIP fake purchase, supporter, hasPro)
             }
         }
-    }
-    single<BackgroundWork> {
-        val scope = get<CoroutineScope>()
-        val runner = get<SyncRunner>()
-        object : BackgroundWork {
-            override fun updateCalendar(task: Task) {}
-            override suspend fun scheduleRefresh(timestamp: Long) {}
-            override suspend fun sync(source: SyncSource) = runner.sync(source)
-            override suspend fun scheduleBlogFeedCheck() {}
-            override fun migrateLocalTasks(localAccount: CaldavAccount, tasksAccount: CaldavAccount) {
-                scope.launch { get<TaskMigrator>().migrateLocalTasks(localAccount, tasksAccount) }
+        single<BackgroundWork> {
+            val scope = get<CoroutineScope>()
+            val runner = get<SyncRunner>()
+            object : BackgroundWork {
+                override fun updateCalendar(task: Task) {}
+
+                override suspend fun scheduleRefresh(timestamp: Long) {}
+
+                override suspend fun sync(source: SyncSource) = runner.sync(source)
+
+                override suspend fun scheduleBlogFeedCheck() {}
+
+                override fun migrateLocalTasks(
+                    localAccount: CaldavAccount,
+                    tasksAccount: CaldavAccount,
+                ) {
+                    scope.launch { get<TaskMigrator>().migrateLocalTasks(localAccount, tasksAccount) }
+                }
             }
         }
-    }
-    factory<Notifier> {
-        object : Notifier {
-            override suspend fun cancel(id: Long, reason: CancelReason) {}
-            override suspend fun cancel(ids: List<Long>, reason: CancelReason) {}
-            override suspend fun cancelAll(reason: CancelReason) {}
-            override fun triggerNotifications() {}
-            override suspend fun updateTimerNotification() {}
+        factory<Notifier> {
+            object : Notifier {
+                override suspend fun cancel(
+                    id: Long,
+                    reason: CancelReason,
+                ) {}
+
+                override suspend fun cancel(
+                    ids: List<Long>,
+                    reason: CancelReason,
+                ) {}
+
+                override suspend fun cancelAll(reason: CancelReason) {}
+
+                override fun triggerNotifications() {}
+
+                override suspend fun updateTimerNotification() {}
+            }
+        }
+        factory<TaskCleanup> { object : TaskCleanup {} }
+        single { get<Database>().apiDao() }
+        single { ApiQueryEngine(get()) }
+        single<ApiTaskFactory> {
+            DatabaseApiTaskFactory(
+                taskDao = get(),
+                caldavDao = get(),
+                googleTaskDao = get(),
+                taskCreator = TaskCreator(),
+                taskSaver = get(),
+                defaultListProvider = get(),
+                appPreferences = get(),
+            )
+        }
+        single<ListManager> { LocalListManager(caldavDao = get(), taskDeleter = get()) }
+        single {
+            ApiWriter(
+                apiDao = get(),
+                taskDao = get(),
+                caldavDao = get(),
+                tagDao = get(),
+                tagDataDao = get(),
+                alarmDao = get(),
+                locationDao = get(),
+                taskFactory = get(),
+                taskSaver = get(),
+                taskCompleter = get(),
+                taskMover = get(),
+                taskDeleter = get(),
+                alarmService = get(),
+                locationService = get(),
+                listManager = get(),
+                tagMetadataEditor = get(),
+            )
         }
     }
-    factory<TaskCleanup> { object : TaskCleanup {} }
-    single { get<Database>().apiDao() }
-    single { ApiQueryEngine(get()) }
-    single<ApiTaskFactory> {
-        DatabaseApiTaskFactory(
-            taskDao = get(),
-            caldavDao = get(),
-            googleTaskDao = get(),
-            taskCreator = TaskCreator(),
-            taskSaver = get(),
-            defaultListProvider = get(),
-            appPreferences = get(),
-        )
-    }
-    single<ListManager> { LocalListManager(caldavDao = get(), taskDeleter = get()) }
-    single {
-        ApiWriter(
-            apiDao = get(),
-            taskDao = get(),
-            caldavDao = get(),
-            tagDao = get(),
-            tagDataDao = get(),
-            alarmDao = get(),
-            locationDao = get(),
-            taskFactory = get(),
-            taskSaver = get(),
-            taskCompleter = get(),
-            taskMover = get(),
-            taskDeleter = get(),
-            alarmService = get(),
-            locationService = get(),
-            listManager = get(),
-            tagMetadataEditor = get(),
-        )
-    }
-}
