@@ -56,6 +56,15 @@ import org.tasks.billing.debugProFlow
 import org.tasks.billing.installedAppStore
 import org.tasks.billing.maybeTriggerCloudOnboarding
 import org.tasks.billing.unlockSource
+import org.tasks.billing.EntitlementSubscriptionProvider
+import org.tasks.billing.FakePurchaseEntitlement
+import org.tasks.billing.FakeSubscriptionProvider
+import org.tasks.billing.GitHubSponsorClient
+import org.tasks.billing.GitHubSponsorOAuthClient
+import org.tasks.billing.GitHubSponsorVerifier
+import org.tasks.billing.PurchaseEntitlement
+import org.tasks.billing.SubscriptionProvider
+import org.tasks.billing.debugProFlow
 import org.tasks.caldav.CaldavClientFactory
 import org.tasks.caldav.CaldavClientProvider
 import org.tasks.caldav.CaldavSynchronizer
@@ -116,7 +125,7 @@ actual fun platformModule(): Module =
                 supportsGoogleTasks = true,
                 supportsNotifications = false,
                 supportsLogExport = true,
-                billingProvider = BillingProvider.APP_STORE,
+                billingProvider = BillingProvider.STRIPE,
                 appStore = AppStore.APP_STORE,
                 supportsPlayLinkRestore = true,
             )
@@ -172,9 +181,19 @@ actual fun platformModule(): Module =
             val factory = get<KtorClientFactory>()
             TasksOAuthClient { factory.newClient { oauthDefaults() } }
         }
-        factory(SignInOAuthClient) { get<TasksOAuthClient>() }
-        single<Map<OAuthProvider, NativeAuthorizer>>(NativeAuthorizers) {
-            mapOf(OAuthProvider.APPLE to AppleAuthorizer(get(), get()))
+        single {
+            TasksOAuthSignIn(
+                caldavDao = get(),
+                encryption = get(),
+                serverEnvironment = get(),
+                clientFactory = get(),
+                purchaseClaim = get(),
+                pushTokenManager = get(),
+                analytics = get<Reporting>(),
+                oauthClient = get(),
+                redirect = get(),
+                nativeAuthorizers = mapOf(OAuthProvider.APPLE to AppleAuthorizer(get(), get())),
+            )
         }
         single {
             KtorGoogleTasksApiFactory(
@@ -226,8 +245,8 @@ actual fun platformModule(): Module =
                 oauthPlatforms = setOf(Platform.TASKS_ORG, Platform.GOOGLE_TASKS),
             )
         }
-        single {
-            PurchaseEntitlement(
+        single<PurchaseEntitlement> {
+            FakePurchaseEntitlement(
                 dataDir = documentsPath,
                 encryption = get(),
                 httpClientFactory = get(),
@@ -235,58 +254,16 @@ actual fun platformModule(): Module =
                 scope = get(),
                 json = get(),
                 syncAdapters = { get() },
-            ).also { it.initialize() }
+            )
         }
         single<OAuthRedirect> { AuthSessionRedirect(authenticate = ::authenticate) }
-        single<AppStoreClient> { BridgedAppStoreClient(checkNotNull(installedAppStore)) }
-        single(createdAtStart = true) {
-            AppStorePurchases(
-                client = get(),
-                tasksPreferences = get(),
-                encryption = get(),
-                json = get(),
-                caldavDao = get(),
-                clientFactory = get(),
-                accountData = get(),
-                onSubscribed = { subscription ->
-                    maybeTriggerCloudOnboarding(
-                        hasTasksSubscription = subscription.isTasksSubscription,
-                        caldavDao = get(),
-                        tasksPreferences = get(),
-                        logStep = { step -> get<Reporting>().logCloudOnboarding(step) },
-                    )
-                    get<SyncAdapters>().sync(SyncSource.PURCHASE_COMPLETED)
-                },
-            ).also { it.start(get()) }
-        }
-        single<StoreSubscriptionProvider> {
-            AppStoreSubscriptionProvider(purchases = get(), client = get())
-        }
-        single<StoreBillingProvider> { AppStoreBillingProvider() }
-        viewModel {
-            AppStoreCheckoutViewModel(
-                client = get(),
-                purchases = get(),
-                reporting = get(),
-                coveredBy = get<PurchaseEntitlement>().coveredBy.map { it?.unlockSource },
-                openSubscriptions = {
-                    NSURL
-                        .URLWithString(TasksUrls.APP_STORE_SUBSCRIPTIONS)
-                        ?.let { UIApplication.sharedApplication.openURL(it, options = emptyMap<Any?, Any>(), completionHandler = null) }
-                },
+        single<GitHubSponsorClient> {
+            GitHubSponsorOAuthClient(
+                verify = get<GitHubSponsorVerifier>()::verify,
+                redirect = get(),
             )
         }
-        single<SubscriptionProvider> {
-            CompositeSubscriptionProvider(
-                listOf(
-                    get<StoreSubscriptionProvider>(),
-                    EntitlementSubscriptionProvider(
-                        entitlement = get(),
-                        debugPro = get<TasksPreferences>().debugProFlow,
-                    ),
-                ),
-            )
-        }
+        single<SubscriptionProvider> { FakeSubscriptionProvider() }
         single {
             SyncRunner(get(), get(), get(), { get() }) { pass ->
                 val synchronizer = get<CaldavSynchronizer>()
@@ -302,15 +279,12 @@ actual fun platformModule(): Module =
             val scope = get<CoroutineScope>()
             val runner = get<SyncRunner>()
             object : BackgroundWork {
-                // Not implemented on iOS.
                 override fun updateCalendar(task: Task) {}
 
-                // Not implemented on iOS.
                 override suspend fun scheduleRefresh(timestamp: Long) {}
 
                 override suspend fun sync(source: SyncSource) = runner.sync(source)
 
-                // Not implemented on iOS.
                 override suspend fun scheduleBlogFeedCheck() {}
 
                 override fun migrateLocalTasks(
@@ -333,12 +307,47 @@ actual fun platformModule(): Module =
                     reason: CancelReason,
                 ) {}
 
-                override suspend fun cancelAll(reason: CancelReason) = Unit
+                override suspend fun cancelAll(reason: CancelReason) {}
 
-                override fun triggerNotifications() = Unit
+                override fun triggerNotifications() {}
 
-                override suspend fun updateTimerNotification() = Unit
+                override suspend fun updateTimerNotification() {}
             }
+        }
+        factory<TaskCleanup> { object : TaskCleanup {} }
+        single { get<Database>().apiDao() }
+        single { ApiQueryEngine(get()) }
+        single<ApiTaskFactory> {
+            DatabaseApiTaskFactory(
+                taskDao = get(),
+                caldavDao = get(),
+                googleTaskDao = get(),
+                taskCreator = TaskCreator(),
+                taskSaver = get(),
+                defaultListProvider = get(),
+                appPreferences = get(),
+            )
+        }
+        single<ListManager> { LocalListManager(caldavDao = get(), taskDeleter = get()) }
+        single {
+            ApiWriter(
+                apiDao = get(),
+                taskDao = get(),
+                caldavDao = get(),
+                tagDao = get(),
+                tagDataDao = get(),
+                alarmDao = get(),
+                locationDao = get(),
+                taskFactory = get(),
+                taskSaver = get(),
+                taskCompleter = get(),
+                taskMover = get(),
+                taskDeleter = get(),
+                alarmService = get(),
+                locationService = get(),
+                listManager = get(),
+                tagMetadataEditor = get(),
+            )
         }
         factory<TaskCleanup> { object : TaskCleanup {} }
         single { get<Database>().apiDao() }

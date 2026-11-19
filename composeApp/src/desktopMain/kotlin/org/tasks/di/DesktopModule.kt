@@ -33,11 +33,18 @@ import org.tasks.auth.bringAppToForeground
 import org.tasks.backup.shared.TasksJsonExporter
 import org.tasks.billing.BillingProvider
 import org.tasks.billing.EntitlementSubscriptionProvider
+import org.tasks.billing.FakeGitHubSponsorVerifier
+import org.tasks.billing.FakePurchaseEntitlement
+import org.tasks.billing.FakeStripePurchases
+import org.tasks.billing.FakeSubscriptionProvider
+import org.tasks.billing.GitHubSponsorApp
 import org.tasks.billing.GitHubSponsorClient
+import org.tasks.billing.GitHubSponsorOAuthClient
 import org.tasks.billing.GitHubSponsorVerifier
 import org.tasks.billing.PurchaseEntitlement
+import org.tasks.billing.StripePurchases
 import org.tasks.billing.SubscriptionProvider
-import org.tasks.billing.debugProFlow
+import org.tasks.caldav.CaldavClientProvider
 import org.tasks.caldav.FileStorage
 import org.tasks.caldav.VtodoCache
 import org.tasks.data.TaskCreator
@@ -82,7 +89,6 @@ import org.tasks.sse.SseTokenProvider
 import org.tasks.sync.microsoft.MicrosoftClientProvider
 import org.tasks.sync.microsoft.OkHttpMicrosoftClientProvider
 import org.tasks.sync.microsoft.asMicrosoftTokenSource
-import org.tasks.viewmodel.BackupsViewModel
 import java.io.File
 import org.tasks.compose.accounts.Platform as AccountPlatform
 
@@ -201,338 +207,291 @@ private fun resolveLogDir(): File {
 
 actual fun platformModule(): Module =
     module {
-        providePlatformConfiguration()
-        provideReporting()
-        provideAuth()
-        provideMicrosoft()
-        provideApiQuery()
-        provideApiTaskFactory()
-        provideListManager()
-        provideApiWriter()
-        provideMcp()
-        provideStorage()
-        provideSync()
-        provideBilling()
-        provideSse()
-        provideNotifications()
-    }
+        single {
+            PlatformConfiguration(
+                versionCode = JvmBuildConfig.VERSION_CODE,
+                billingProvider = BillingProvider.STRIPE,
+                supportsPlayLinkRestore = true,
+                googleTasksRequiresPro = true,
+                supportsCaldav = true,
+                supportsEteSync = true,
+                supportsGoogleTasks = true,
+                supportsMicrosoft = true,
+                supportsSwipeToSnooze = false,
+                supportsSystemNotificationSettings = supportsSystemNotificationSettings(),
+                showNotificationsEnabledSwitch = true,
+                supportsLanguageSelection = true,
+                localeChangeRequiresRestart = true,
+                supportsMcpServer = true,
+            )
+        }
+        single<org.tasks.analytics.Analytics> { get<Reporting>() }
+        single<Reporting> {
+            PostHogReporting(
+                apiKey = JvmBuildConfig.POSTHOG_KEY,
+                dataDir = dataDir,
+                tasksPreferences = get(),
+            )
+        }
+        single { DesktopUserDecisionRegistry() }
+        single<CertStore> { DesktopCertStore(dataDir = dataDir, userDecisionRegistry = get()) }
+        factory<OkHttpClientFactory> {
+            DesktopOkHttpClientFactory(
+                certStore = get(),
+                encryption = get(),
+                cookieDir = cookieDir,
+            )
+        }
+        factory { LoopbackRedirect() }
+        factory<SignInHandler>(PlatformSignInHandler) {
+            val proxyAuthProvider = get<ProxyAuthProvider>()
+            OAuthSignInHandler(
+                signIn = get<TasksOAuthSignIn>(),
+                oauthPlatforms = setOf(AccountPlatform.TASKS_ORG, AccountPlatform.GOOGLE_TASKS, AccountPlatform.MICROSOFT),
+                openUrl = ::desktopOpenUrl,
+                authHeader = { platform ->
+                    if (platform == AccountPlatform.GOOGLE_TASKS) {
+                        proxyAuthProvider.getAuthHeader()
+                            ?: throw Exception("Sign in to tasks.org or link your desktop to use Google Tasks")
+                    } else {
+                        null
+                    }
+                },
+                afterAuthorized = ::bringAppToForeground,
+            )
+        }
+        single<MicrosoftClientProvider> {
+            val encryption = get<KeyStoreEncryption>()
+            val caldavDao = get<CaldavDao>()
+            OkHttpMicrosoftClientProvider(
+                okHttpClientFactory = get(),
+                caldavDao = caldavDao,
+                tokens = OAuthTokenStore(encryption, caldavDao, get()).asMicrosoftTokenSource(),
+                cookiesStorage = { DesktopCookieStorage.forKey(cookieDir, it, encryption) },
+            )
+        }
+        factory {
+            org.tasks.googleapis.ProxyAuthProvider(
+                caldavDao = get(),
+                encryption = get(),
+                jwtProvider = { get<PurchaseEntitlement>().getJwt() },
+            )
+        }
 
-private fun Module.providePlatformConfiguration() {
-    single {
-        PlatformConfiguration(
-            versionCode = JvmBuildConfig.VERSION_CODE,
-            billingProvider = BillingProvider.STRIPE,
-            supportsPlayLinkRestore = true,
-            googleTasksRequiresPro = true,
-            supportsCaldav = true,
-            supportsEteSync = true,
-            supportsGoogleTasks = true,
-            supportsMicrosoft = true,
-            supportsSwipeToSnooze = false,
-            supportsSystemNotificationSettings = supportsSystemNotificationSettings(),
-            showNotificationsEnabledSwitch = true,
-            supportsLanguageSelection = true,
-            localeChangeRequiresRestart = true,
-            supportsMcpServer = true,
-        )
-    }
-}
-
-private fun Module.provideReporting() {
-    single<org.tasks.analytics.Analytics> { get<Reporting>() }
-    single<Reporting> {
-        PostHogReporting(
-            apiKey = JvmBuildConfig.POSTHOG_KEY,
-            dataDir = dataDir,
-            tasksPreferences = get(),
-        )
-    }
-    single { DesktopUserDecisionRegistry() }
-    single<CertStore> { DesktopCertStore(dataDir = dataDir, userDecisionRegistry = get()) }
-}
-
-private fun Module.provideAuth() {
-    factory<OkHttpClientFactory> {
-        DesktopOkHttpClientFactory(
-            certStore = get(),
-            encryption = get(),
-            cookieDir = cookieDir,
-        )
-    }
-    single<OAuthRedirect> { LoopbackRedirect() }
-    factory<SignInHandler>(PlatformSignInHandler) {
-        val proxyAuthProvider = get<ProxyAuthProvider>()
-        OAuthSignInHandler(
-            signIn = get<TasksOAuthSignIn>(),
-            oauthPlatforms =
-                setOf(
-                    AccountPlatform.TASKS_ORG,
-                    AccountPlatform.GOOGLE_TASKS,
-                    AccountPlatform.MICROSOFT,
+        single { get<Database>().apiDao() }
+        single { ApiQueryEngine(get()) }
+        single<ApiTaskFactory> {
+            DatabaseApiTaskFactory(
+                taskDao = get(),
+                caldavDao = get(),
+                googleTaskDao = get(),
+                taskCreator = TaskCreator(),
+                taskSaver = get(),
+                defaultListProvider = get(),
+                appPreferences = get(),
+            )
+        }
+        single<GoogleTasksCredentialsProvider> {
+            GoogleTasksCredentials(
+                encryption = get<KeyStoreEncryption>(),
+                proxyAuthProvider = get(),
+                caldavDao = get(),
+                oauthClient = get(),
+            )
+        }
+        single<ListManager> {
+            ApiListManager(
+                caldavDao = get(),
+                taskDeleter = get(),
+                caldavClientProvider = get(),
+                etebaseClientProvider = get(),
+                microsoftClientProvider = get(),
+                gtasksInvoker = { account ->
+                    org.tasks.googleapis.GtasksInvoker(
+                        get<GoogleTasksCredentialsProvider>().adapter(account),
+                    )
+                },
+            )
+        }
+        single {
+            ApiWriter(
+                apiDao = get(),
+                taskDao = get(),
+                caldavDao = get(),
+                tagDao = get(),
+                tagDataDao = get(),
+                alarmDao = get(),
+                locationDao = get(),
+                taskFactory = get(),
+                taskSaver = get(),
+                taskCompleter = get(),
+                taskMover = get(),
+                taskDeleter = get(),
+                alarmService = get(),
+                locationService = get(),
+                listManager = get(),
+                tagMetadataEditor = get(),
+            )
+        }
+        single { DatabaseTasksApi(engine = get(), writer = get()) }
+        single {
+            DesktopMcpServerController(
+                preferences = get(),
+                encryption = get(),
+                api = get(),
+                analytics = get(),
+                scope = get(),
+            )
+        }
+        single<McpServerController> { get<DesktopMcpServerController>() }
+        single {
+            KeyStoreEncryption(
+                DesktopKeyProvider(
+                    serviceName = "Tasks.org",
+                    accountName = "encryption-key",
+                    fallbackKeyFile = File(dataDir, ".key"),
+                    hasEncryptedData = { File(dataDir, PurchaseEntitlement.FILE_NAME).exists() },
                 ),
-            openUrl = ::desktopOpenUrl,
-            authHeader = { platform ->
-                if (platform == AccountPlatform.GOOGLE_TASKS) {
-                    proxyAuthProvider.getAuthHeader()
-                        ?: throw Exception("Sign in to tasks.org or link your desktop to use Google Tasks")
-                } else {
-                    null
-                }
-            },
-            afterAuthorized = ::bringAppToForeground,
-        )
-    }
-}
-
-private fun Module.provideMicrosoft() {
-    single<MicrosoftClientProvider> {
-        val encryption = get<KeyStoreEncryption>()
-        val caldavDao = get<CaldavDao>()
-        OkHttpMicrosoftClientProvider(
-            okHttpClientFactory = get(),
-            caldavDao = caldavDao,
-            tokens = OAuthTokenStore(encryption, caldavDao, get()).asMicrosoftTokenSource(),
-            cookiesStorage = { DesktopCookieStorage.forKey(cookieDir, it, encryption) },
-        )
-    }
-    factory {
-        org.tasks.googleapis.ProxyAuthProvider(
-            caldavDao = get(),
-            encryption = get(),
-            jwtProvider = { get<PurchaseEntitlement>().getJwt() },
-        )
-    }
-}
-
-private fun Module.provideApiQuery() {
-    single { get<Database>().apiDao() }
-    single { ApiQueryEngine(get()) }
-}
-
-private fun Module.provideApiTaskFactory() {
-    single<ApiTaskFactory> {
-        DatabaseApiTaskFactory(
-            taskDao = get(),
-            caldavDao = get(),
-            googleTaskDao = get(),
-            taskCreator = TaskCreator(),
-            taskSaver = get(),
-            defaultListProvider = get(),
-            appPreferences = get(),
-        )
-    }
-}
-
-private fun Module.provideListManager() {
-    single<ListManager> {
-        ApiListManager(
-            caldavDao = get(),
-            taskDeleter = get(),
-            caldavClientProvider = get(),
-            etebaseClientProvider = get(),
-            microsoftClientProvider = get(),
-            gtasksInvoker = { account ->
-                org.tasks.googleapis.GtasksInvoker(
-                    get<org.tasks.googleapis.GoogleTasksCredentials>().adapter(account),
-                )
-            },
-        )
-    }
-}
-
-private fun Module.provideApiWriter() {
-    single {
-        ApiWriter(
-            apiDao = get(),
-            taskDao = get(),
-            caldavDao = get(),
-            tagDao = get(),
-            tagDataDao = get(),
-            alarmDao = get(),
-            locationDao = get(),
-            taskFactory = get(),
-            taskSaver = get(),
-            taskCompleter = get(),
-            taskMover = get(),
-            taskDeleter = get(),
-            alarmService = get(),
-            locationService = get(),
-            listManager = get(),
-            tagMetadataEditor = get(),
-        )
-    }
-}
-
-private fun Module.provideMcp() {
-    single { DatabaseTasksApi(engine = get(), writer = get()) }
-    single {
-        DesktopMcpServerController(
-            preferences = get(),
-            encryption = get(),
-            api = get(),
-            analytics = get(),
-            scope = get(),
-        )
-    }
-    single<McpServerController> { get<DesktopMcpServerController>() }
-}
-
-private fun Module.provideStorage() {
-    single {
-        KeyStoreEncryption(
-            DesktopKeyProvider(
-                serviceName = "Tasks.org",
-                accountName = "encryption-key",
-                fallbackKeyFile = File(dataDir, ".key"),
-                hasEncryptedData = { File(dataDir, PurchaseEntitlement.FILE_NAME).exists() },
-            ),
-        )
-    }
-    single<Database> {
-        val dbFile = File(dataDir, Database.NAME)
-        Room
-            .databaseBuilder<Database>(name = dbFile.absolutePath)
-            .setBundledDriver()
-            .addMigrations(*CommonMigrations.all)
-            .addCallback(Database.CALLBACK)
-            .build()
-    }
-    single {
-        val dataStoreFile = File(dataDir, dataStoreFileName)
-        TasksPreferences(createDataStore { dataStoreFile.absolutePath })
-    }
-    factory { Upgrader(get(), get(), CommonUpgrades.all(get(), get<KeyStoreEncryption>(), get())) }
-    factory { FileStorage(dataDir.absolutePath) }
-    factory {
-        EtebaseClientProvider(
-            filesDir = dataDir.absolutePath,
-            encryption = get(),
-            caldavDao = get(),
-            httpClientFactory = get(),
-        )
-    }
-}
-
-private fun Module.provideSync() {
-    factory<OpenTasksSyncer> {
-        val caldavDao = get<org.tasks.data.dao.CaldavDao>()
-        val refreshBroadcaster = get<org.tasks.broadcast.RefreshBroadcaster>()
-        object : OpenTasksSyncer {
-            override suspend fun sync(hasPro: Boolean) {
-                caldavDao
-                    .getAccounts(org.tasks.data.entity.CaldavAccount.TYPE_OPENTASKS)
-                    .forEach { account ->
+            )
+        }
+        single<Database> {
+            val dbFile = File(dataDir, Database.NAME)
+            Room
+                .databaseBuilder<Database>(name = dbFile.absolutePath)
+                .setBundledDriver()
+                .addMigrations(*CommonMigrations.all)
+                .addCallback(Database.CALLBACK)
+                .build()
+        }
+        single {
+            val dataStoreFile = File(dataDir, dataStoreFileName)
+            TasksPreferences(createDataStore { dataStoreFile.absolutePath })
+        }
+        factory { Upgrader(get(), get(), CommonUpgrades.all(get(), get<KeyStoreEncryption>(), get())) }
+        factory {
+            FileStorage(dataDir.absolutePath)
+        }
+        factory {
+            EtebaseClientProvider(
+                filesDir = dataDir.absolutePath,
+                encryption = get(),
+                caldavDao = get(),
+                httpClientFactory = get(),
+            )
+        }
+        factory<OpenTasksSyncer> {
+            val caldavDao = get<org.tasks.data.dao.CaldavDao>()
+            val refreshBroadcaster = get<org.tasks.broadcast.RefreshBroadcaster>()
+            object : OpenTasksSyncer {
+                override suspend fun sync(hasPro: Boolean) {
+                    caldavDao.getAccounts(org.tasks.data.entity.CaldavAccount.TYPE_OPENTASKS).forEach { account ->
                         account.error = "OpenTasks sync is not supported on desktop"
                         caldavDao.update(account)
                         refreshBroadcaster.broadcastRefresh()
                     }
+                }
             }
         }
+        factoryOf(::VtodoCache)
+        single<PurchaseEntitlement> {
+            FakePurchaseEntitlement(
+                dataDir = dataDir.path,
+                encryption = get<KeyStoreEncryption>(),
+                httpClientFactory = get(),
+                serverEnvironment = get(),
+                scope = get(),
+                json = get(),
+                syncAdapters = { get() },
+            ).also { it.initialize() }
+        }
+        single<SubscriptionProvider> { FakeSubscriptionProvider() }
+        single<GitHubSponsorVerifier> {
+            FakeGitHubSponsorVerifier(
+                httpClientFactory = get(),
+                serverEnvironment = get(),
+                purchaseEntitlement = get(),
+                json = get(),
+            )
+        }
+        single<GitHubSponsorClient> {
+            GitHubSponsorOAuthClient(
+                verify = get<GitHubSponsorVerifier>()::verify,
+                redirect = LoopbackRedirect(),
+            )
+        }
+        single<StripePurchases> {
+            FakeStripePurchases(
+                client = get(),
+                entitlement = get(),
+                caldavDao = get(),
+                clientFactory = getOrNull(),
+                accountData = get(),
+                tasksPreferences = get(),
+            )
+        }
+        single { SseTokenProvider(get()) } bind FcmTokenProvider::class
+        single {
+            SseClient(
+                scope = get(),
+                backgroundWork = get(),
+                caldavDao = get(),
+                encryption = get<KeyStoreEncryption>(),
+                environment = get(),
+                httpClientFactory = get<KtorClientFactory>(),
+                token = { get<SseTokenProvider>().getToken() },
+            )
+        }
+        single {
+            NotificationActionHandler(
+                scope = get(),
+                taskDao = get(),
+                alarmService = { get<AlarmService>() },
+                taskCompleter = get(),
+                notifier = { get<Notifier>() },
+                taskRequests = get(),
+            )
+        }
+        single {
+            DesktopNotifier(
+                taskDao = get(),
+                notificationDao = get(),
+                alarmDao = get(),
+                refreshBroadcaster = get(),
+                signalScheduler = { get<NotificationScheduler>().signal() },
+                gatesOnPermission = { platform() == Platform.MAC },
+                notificationsEnabled = {
+                    get<TasksPreferences>().get(TasksPreferences.notificationsEnabled, true)
+                },
+                recordScreenCleared = {
+                    get<TasksPreferences>().set(TasksPreferences.screenClearedAtShutdown, true)
+                },
+                takeScreenCleared = {
+                    get<TasksPreferences>()
+                        .getAndSet(TasksPreferences.screenClearedAtShutdown, false) == true
+                },
+                claimPlatformIds = {
+                    val current = notificationSessionToken()
+                    current != null && get<TasksPreferences>()
+                        .getAndSet(TasksPreferences.notificationSession, current) == current
+                },
+                createBackend = {
+                    val listener = get<NotificationActionHandler>()
+                    when (platform()) {
+                        Platform.LINUX -> NucleusLinuxNotifications.create(listener)
+                        Platform.WINDOWS -> NucleusWindowsNotifications.create(listener)
+                        Platform.MAC -> NucleusMacNotifications.create(listener)
+                    }
+                },
+            )
+        }
+        factory<Notifier> { get<DesktopNotifier>() }
+        factory<TaskCleanup> { DesktopCleanup(notifier = get<DesktopNotifier>()) }
+        single {
+            val alarmService = lazy { get<AlarmService>() }
+            NotificationScheduler(
+                alarmService = alarmService::value,
+                trigger = { get<DesktopNotifier>().triggerNotifications(it) },
+                hold = { get<DesktopNotifier>().hold() },
+            )
+        }
     }
-    factoryOf(::VtodoCache)
-}
-
-private fun Module.provideBilling() {
-    single {
-        PurchaseEntitlement(
-            dataDir = dataDir.path,
-            encryption = get<KeyStoreEncryption>(),
-            httpClientFactory = get(),
-            serverEnvironment = get(),
-            scope = get(),
-            json = get(),
-            syncAdapters = { get() },
-        ).also { it.initialize() }
-    }
-    single<SubscriptionProvider> {
-        EntitlementSubscriptionProvider(
-            entitlement = get(),
-            debugPro = get<TasksPreferences>().debugProFlow,
-            googleTasksRequiresPro = true,
-            verifyBeforeSync = true,
-        )
-    }
-}
-
-private fun Module.provideSse() {
-    single { SseTokenProvider(get()) } bind FcmTokenProvider::class
-    single {
-        SseClient(
-            scope = get(),
-            backgroundWork = get(),
-            caldavDao = get(),
-            encryption = get<KeyStoreEncryption>(),
-            environment = get(),
-            httpClientFactory = get<KtorClientFactory>(),
-            token = { get<SseTokenProvider>().getToken() },
-        )
-    }
-}
-
-private fun Module.provideNotifications() {
-    provideNotificationActionHandler()
-    provideDesktopNotifier()
-    provideScheduler()
-}
-
-private fun Module.provideNotificationActionHandler() {
-    single {
-        NotificationActionHandler(
-            scope = get(),
-            taskDao = get(),
-            alarmService = { get<AlarmService>() },
-            taskCompleter = get(),
-            notifier = { get<Notifier>() },
-            taskRequests = get(),
-        )
-    }
-}
-
-private fun Module.provideDesktopNotifier() {
-    single {
-        DesktopNotifier(
-            taskDao = get(),
-            notificationDao = get(),
-            alarmDao = get(),
-            refreshBroadcaster = get(),
-            signalScheduler = { get<NotificationScheduler>().signal() },
-            gatesOnPermission = { platform() == Platform.MAC },
-            notificationsEnabled = {
-                get<TasksPreferences>().get(TasksPreferences.notificationsEnabled, true)
-            },
-            recordScreenCleared = {
-                get<TasksPreferences>().set(TasksPreferences.screenClearedAtShutdown, true)
-            },
-            takeScreenCleared = {
-                get<TasksPreferences>()
-                    .getAndSet(TasksPreferences.screenClearedAtShutdown, false) == true
-            },
-            claimPlatformIds = {
-                val current = notificationSessionToken()
-                current != null && get<TasksPreferences>()
-                    .getAndSet(TasksPreferences.notificationSession, current) == current
-            },
-            createBackend = {
-                val listener = get<NotificationActionHandler>()
-                when (platform()) {
-                    Platform.LINUX -> NucleusLinuxNotifications.create(listener)
-                    Platform.WINDOWS -> NucleusWindowsNotifications.create(listener)
-                    Platform.MAC -> NucleusMacNotifications.create(listener)
-                }
-            },
-        )
-    }
-}
-
-private fun Module.provideScheduler() {
-    factory<Notifier> { get<DesktopNotifier>() }
-    factory<TaskCleanup> { DesktopCleanup(notifier = get<DesktopNotifier>()) }
-    single {
-        val alarmService = lazy { get<AlarmService>() }
-        NotificationScheduler(
-            alarmService = alarmService::value,
-            trigger = { get<DesktopNotifier>().triggerNotifications(it) },
-            hold = { get<DesktopNotifier>().hold() },
-        )
-    }
-}
