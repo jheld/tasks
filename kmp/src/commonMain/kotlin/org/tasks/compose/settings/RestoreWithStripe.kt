@@ -26,11 +26,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +55,7 @@ import org.tasks.billing.formatCredit
 import org.tasks.kmp.org.tasks.compose.ShowKeyboard
 import tasks.kmp.generated.resources.Res
 import tasks.kmp.generated.resources.email
+import tasks.kmp.generated.resources.error_account_in_use
 import tasks.kmp.generated.resources.error_billing_unavailable
 import tasks.kmp.generated.resources.error_contact_support
 import tasks.kmp.generated.resources.error_encryption_failed
@@ -96,6 +97,7 @@ internal enum class Refusal {
     UNAVAILABLE,
     SERVER_FAILED,
     ENCRYPTION_FAILED,
+    ACCOUNT_IN_USE,
 }
 
 @Serializable
@@ -114,47 +116,82 @@ internal sealed interface StripeTabState {
     ) : StripeTabState
 
     @Serializable
-    data class Restored(val settling: Boolean = false) : StripeTabState
+    data class Restored(
+        val settling: Boolean = false,
+    ) : StripeTabState
 
     @Serializable
     data object Upgrade : StripeTabState
 
     @Serializable
-    data class Ended(val terms: PurchaseTerms? = null) : StripeTabState
+    data class Ended(
+        val terms: PurchaseTerms? = null,
+    ) : StripeTabState
 
     @Serializable
-    data class Failed(val refusal: Refusal, val startOver: Boolean) : StripeTabState
+    data class Failed(
+        val refusal: Refusal,
+        val startOver: Boolean,
+    ) : StripeTabState
 }
 
 @Composable
-private fun Refusal.message(): String = when (this) {
-    Refusal.INVALID_EMAIL -> stringResource(Res.string.invalid_email_address)
-    Refusal.INVALID_CODE -> stringResource(Res.string.error_invalid_code)
-    Refusal.NO_PURCHASE_FOUND -> stringResource(Res.string.error_no_purchase_found)
-    Refusal.TOO_MANY_REQUESTS -> stringResource(Res.string.error_too_many_requests)
-    Refusal.SUBSCRIPTION_EXPIRED -> stringResource(Res.string.your_subscription_expired)
-    Refusal.UNAVAILABLE -> stringResource(Res.string.error_billing_unavailable)
-    Refusal.SERVER_FAILED ->
-        stringResource(Res.string.error_contact_support, TasksUrls.SUPPORT_EMAIL)
-    Refusal.ENCRYPTION_FAILED -> stringResource(Res.string.error_encryption_failed)
-}
+private fun Refusal.message(): String =
+    when (this) {
+        Refusal.INVALID_EMAIL -> {
+            stringResource(Res.string.invalid_email_address)
+        }
+
+        Refusal.INVALID_CODE -> {
+            stringResource(Res.string.error_invalid_code)
+        }
+
+        Refusal.NO_PURCHASE_FOUND -> {
+            stringResource(Res.string.error_no_purchase_found)
+        }
+
+        Refusal.TOO_MANY_REQUESTS -> {
+            stringResource(Res.string.error_too_many_requests)
+        }
+
+        Refusal.SUBSCRIPTION_EXPIRED -> {
+            stringResource(Res.string.your_subscription_expired)
+        }
+
+        Refusal.UNAVAILABLE -> {
+            stringResource(Res.string.error_billing_unavailable)
+        }
+
+        Refusal.SERVER_FAILED -> {
+            stringResource(Res.string.error_contact_support, TasksUrls.SUPPORT_EMAIL)
+        }
+
+        Refusal.ENCRYPTION_FAILED -> {
+            stringResource(Res.string.error_encryption_failed)
+        }
+
+        Refusal.ACCOUNT_IN_USE -> {
+            stringResource(Res.string.error_account_in_use)
+        }
+    }
 
 @Composable
 private fun StripeTabState.Ended.creditNote(): String? =
     formatCredit(terms?.creditCents, terms?.creditCurrency)
         ?.let { stringResource(Res.string.pro_card_credit, it) }
 
-internal val StripeTabStateSaver = jsonSaver<StripeTabState>(
-    tag = "StripeTab",
-    what = "restore step",
-) {
-    when (it) {
-        null -> StripeTabState.Email()
-        is StripeTabState.Email -> it.copy(busy = false)
-        is StripeTabState.Code -> it.copy(busy = false)
-        else -> it
+internal val StripeTabStateSaver =
+    jsonSaver<StripeTabState>(
+        tag = "StripeTab",
+        what = "restore step",
+    ) {
+        when (it) {
+            null -> StripeTabState.Email()
+            is StripeTabState.Email -> it.copy(busy = false)
+            is StripeTabState.Code -> it.copy(busy = false)
+            else -> it
+        }
     }
-}
 
 private object DigitsOnly : InputTransformation {
     override fun TextFieldBuffer.transformInput() {
@@ -179,37 +216,59 @@ internal fun StripeTab(
     ) { mutableStateOf(StripeTabState.Email()) }
     val scope = rememberCoroutineScope()
 
-    fun sendCode(address: String, resend: Boolean = false) {
+    fun sendCode(
+        address: String,
+        resend: Boolean = false,
+    ) {
         val trimmed = address.trim()
         if (!isValidEmail(trimmed)) {
             state = StripeTabState.Email(Refusal.INVALID_EMAIL)
             return
         }
-        fun refused(error: Refusal) = if (resend) {
-            StripeTabState.Code(trimmed, error)
-        } else {
-            StripeTabState.Email(error)
-        }
-        state = if (resend) {
-            StripeTabState.Code(trimmed, busy = true)
-        } else {
-            StripeTabState.Email(busy = true)
-        }
-        scope.launch {
-            state = when (callbacks.onRequestCode(trimmed)) {
-                StripeRestoreRequest.Sent -> {
-                    code.clearText()
-                    StripeTabState.Code(trimmed)
-                }
-                StripeRestoreRequest.InvalidEmail -> StripeTabState.Email(Refusal.INVALID_EMAIL)
-                StripeRestoreRequest.RateLimited -> refused(Refusal.TOO_MANY_REQUESTS)
-                StripeRestoreRequest.Unavailable -> refused(Refusal.UNAVAILABLE)
-                StripeRestoreRequest.Failed -> refused(Refusal.SERVER_FAILED)
+
+        fun refused(error: Refusal) =
+            if (resend) {
+                StripeTabState.Code(trimmed, error)
+            } else {
+                StripeTabState.Email(error)
             }
+        state =
+            if (resend) {
+                StripeTabState.Code(trimmed, busy = true)
+            } else {
+                StripeTabState.Email(busy = true)
+            }
+        scope.launch {
+            state =
+                when (callbacks.onRequestCode(trimmed)) {
+                    StripeRestoreRequest.Sent -> {
+                        code.clearText()
+                        StripeTabState.Code(trimmed)
+                    }
+
+                    StripeRestoreRequest.InvalidEmail -> {
+                        StripeTabState.Email(Refusal.INVALID_EMAIL)
+                    }
+
+                    StripeRestoreRequest.RateLimited -> {
+                        refused(Refusal.TOO_MANY_REQUESTS)
+                    }
+
+                    StripeRestoreRequest.Unavailable -> {
+                        refused(Refusal.UNAVAILABLE)
+                    }
+
+                    StripeRestoreRequest.Failed -> {
+                        refused(Refusal.SERVER_FAILED)
+                    }
+                }
         }
     }
 
-    fun verify(address: String, entered: String) {
+    fun verify(
+        address: String,
+        entered: String,
+    ) {
         state = StripeTabState.Code(address, busy = true)
         scope.launch {
             state = withContext(NonCancellable) { callbacks.verifyAndKeep(address, entered) }
@@ -217,78 +276,138 @@ internal fun StripeTab(
     }
 
     when (val current = state) {
-        is StripeTabState.Email -> EmailStep(
-            email = email,
-            error = current.error?.message(),
-            busy = current.busy,
-            onSend = { sendCode(email.text.toString()) },
-        )
-        is StripeTabState.Code -> CodeStep(
-            email = current.email,
-            code = code,
-            error = current.error?.message(),
-            busy = current.busy,
-            onVerify = { verify(current.email, code.text.toString()) },
-            onResend = { sendCode(current.email, resend = true) },
-            onChangeEmail = { state = StripeTabState.Email() },
-        )
-        is StripeTabState.Restored -> SuccessContent(
-            onBack = onBack,
-            message = if (current.settling) {
-                stringResource(Res.string.restore_renewal_settling)
-            } else {
-                stringResource(Res.string.purchases_restored)
-            },
-            buttonText = successButtonText,
-        )
-        StripeTabState.Upgrade -> UpgradeStep(onUpgrade = callbacks.onUpgrade)
-        is StripeTabState.Ended -> MessageStep(
-            message = stringResource(Res.string.your_subscription_expired),
-            note = current.creditNote(),
-            actionLabel = stringResource(Res.string.restore_use_another_email),
-            onAction = { state = StripeTabState.Email() },
-        )
-        is StripeTabState.Failed -> MessageStep(
-            message = current.refusal.message(),
-            actionLabel = if (current.startOver) {
-                stringResource(Res.string.restore_use_another_email)
-            } else {
-                null
-            },
-            onAction = { state = StripeTabState.Email() },
-        )
+        is StripeTabState.Email -> {
+            EmailStep(
+                email = email,
+                error = current.error?.message(),
+                busy = current.busy,
+                onSend = { sendCode(email.text.toString()) },
+            )
+        }
+
+        is StripeTabState.Code -> {
+            CodeStep(
+                email = current.email,
+                code = code,
+                error = current.error?.message(),
+                busy = current.busy,
+                onVerify = { verify(current.email, code.text.toString()) },
+                onResend = { sendCode(current.email, resend = true) },
+                onChangeEmail = { state = StripeTabState.Email() },
+            )
+        }
+
+        is StripeTabState.Restored -> {
+            SuccessContent(
+                onBack = onBack,
+                message =
+                    if (current.settling) {
+                        stringResource(Res.string.restore_renewal_settling)
+                    } else {
+                        stringResource(Res.string.purchases_restored)
+                    },
+                buttonText = successButtonText,
+            )
+        }
+
+        StripeTabState.Upgrade -> {
+            UpgradeStep(onUpgrade = callbacks.onUpgrade)
+        }
+
+        is StripeTabState.Ended -> {
+            MessageStep(
+                message = stringResource(Res.string.your_subscription_expired),
+                note = current.creditNote(),
+                actionLabel = stringResource(Res.string.restore_use_another_email),
+                onAction = { state = StripeTabState.Email() },
+            )
+        }
+
+        is StripeTabState.Failed -> {
+            MessageStep(
+                message = current.refusal.message(),
+                actionLabel =
+                    if (current.startOver) {
+                        stringResource(Res.string.restore_use_another_email)
+                    } else {
+                        null
+                    },
+                onAction = { state = StripeTabState.Email() },
+            )
+        }
     }
 }
 
 private suspend fun StripeRestoreCallbacks.verifyAndKeep(
     address: String,
     entered: String,
-): StripeTabState = when (val result = onVerifyCode(address, entered)) {
-    is StripeRestore.Restored -> when (
-        val stored = onRestored(result.purchase, result.covered, result.terms)
-    ) {
-        StripeRestoreOutcome.Restored -> StripeTabState.Restored(settling = !result.isActive)
-        StripeRestoreOutcome.Ended -> StripeTabState.Ended(result.terms)
-        StripeRestoreOutcome.NeedsUpgrade -> StripeTabState.Upgrade
-        is StripeRestoreOutcome.StorageFailed -> StripeTabState.Failed(
-            refusal = if (stored.encryptionFailed) {
-                Refusal.ENCRYPTION_FAILED
-            } else {
-                Refusal.SERVER_FAILED
-            },
-            startOver = false,
-        )
+): StripeTabState =
+    when (val result = onVerifyCode(address, entered)) {
+        is StripeRestore.Restored -> {
+            when (
+                val stored = onRestored(result.purchase, result.covered, result.terms)
+            ) {
+                StripeRestoreOutcome.Restored -> {
+                    StripeTabState.Restored(settling = !result.isActive)
+                }
+
+                StripeRestoreOutcome.Ended -> {
+                    StripeTabState.Ended(result.terms)
+                }
+
+                StripeRestoreOutcome.NeedsUpgrade -> {
+                    StripeTabState.Upgrade
+                }
+
+                is StripeRestoreOutcome.StorageFailed -> {
+                    StripeTabState.Failed(
+                        refusal =
+                            if (stored.encryptionFailed) {
+                                Refusal.ENCRYPTION_FAILED
+                            } else {
+                                Refusal.SERVER_FAILED
+                            },
+                        startOver = false,
+                    )
+                }
+
+                is StripeRestoreOutcome.AccountInUse -> {
+                    StripeTabState.Failed(
+                        refusal = Refusal.ACCOUNT_IN_USE,
+                        startOver = false,
+                    )
+                }
+            }
+        }
+
+        StripeRestore.InvalidCode -> {
+            StripeTabState.Code(address, Refusal.INVALID_CODE)
+        }
+
+        StripeRestore.NothingToRestore -> {
+            StripeTabState.Email(Refusal.NO_PURCHASE_FOUND)
+        }
+
+        StripeRestore.InvalidEmail -> {
+            StripeTabState.Email(Refusal.INVALID_EMAIL)
+        }
+
+        StripeRestore.TooManyAttempts -> {
+            StripeTabState.Failed(Refusal.TOO_MANY_REQUESTS, startOver = true)
+        }
+
+        StripeRestore.SubscriptionInvalid -> {
+            StripeTabState.Failed(Refusal.SUBSCRIPTION_EXPIRED, startOver = true)
+        }
+
+        StripeRestore.Unavailable -> {
+            StripeTabState.Failed(Refusal.UNAVAILABLE, startOver = true)
+        }
+
+        StripeRestore.Failed -> {
+            StripeTabState.Failed(Refusal.SERVER_FAILED, startOver = true)
+        }
     }
-    StripeRestore.InvalidCode -> StripeTabState.Code(address, Refusal.INVALID_CODE)
-    StripeRestore.NothingToRestore -> StripeTabState.Email(Refusal.NO_PURCHASE_FOUND)
-    StripeRestore.InvalidEmail -> StripeTabState.Email(Refusal.INVALID_EMAIL)
-    StripeRestore.TooManyAttempts ->
-        StripeTabState.Failed(Refusal.TOO_MANY_REQUESTS, startOver = true)
-    StripeRestore.SubscriptionInvalid ->
-        StripeTabState.Failed(Refusal.SUBSCRIPTION_EXPIRED, startOver = true)
-    StripeRestore.Unavailable -> StripeTabState.Failed(Refusal.UNAVAILABLE, startOver = true)
-    StripeRestore.Failed -> StripeTabState.Failed(Refusal.SERVER_FAILED, startOver = true)
-}
 
 @Composable
 private fun EmailStep(
@@ -315,10 +434,11 @@ private fun EmailStep(
             lineLimits = TextFieldLineLimits.SingleLine,
             isError = error != null,
             supportingText = error?.let { { Text(it) } },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Email,
-                imeAction = ImeAction.Go,
-            ),
+            keyboardOptions =
+                KeyboardOptions(
+                    keyboardType = KeyboardType.Email,
+                    imeAction = ImeAction.Go,
+                ),
             onKeyboardAction = { if (email.text.isNotBlank()) onSend() },
             modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
         )
@@ -366,10 +486,11 @@ private fun CodeStep(
             inputTransformation = DigitsOnly,
             isError = error != null,
             supportingText = error?.let { { Text(it) } },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.NumberPassword,
-                imeAction = ImeAction.Go,
-            ),
+            keyboardOptions =
+                KeyboardOptions(
+                    keyboardType = KeyboardType.NumberPassword,
+                    imeAction = ImeAction.Go,
+                ),
             onKeyboardAction = { if (code.text.isNotBlank()) onVerify() },
             modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
         )
@@ -398,11 +519,12 @@ private fun CodeStep(
 }
 
 @Composable
-private fun ButtonProgress() = CircularProgressIndicator(
-    modifier = Modifier.size(16.dp),
-    strokeWidth = 2.dp,
-    color = LocalContentColor.current,
-)
+private fun ButtonProgress() =
+    CircularProgressIndicator(
+        modifier = Modifier.size(16.dp),
+        strokeWidth = 2.dp,
+        color = LocalContentColor.current,
+    )
 
 @Composable
 internal fun MessageStep(
@@ -447,9 +569,10 @@ internal fun UpgradeStep(onUpgrade: () -> Unit) {
     ) {
         ElevatedCard(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.elevatedCardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-            ),
+            colors =
+                CardDefaults.elevatedCardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                ),
         ) {
             Text(
                 text = stringResource(Res.string.upgrade_subscription_banner),

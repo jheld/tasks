@@ -20,22 +20,22 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.tasks.analytics.AnalyticsEvents
 import org.tasks.analytics.AnalyticsEvents.BillingFlow
+import org.tasks.analytics.Reporting
 import org.tasks.analytics.analyticsName
 import org.tasks.analytics.logBillingFlow
-import org.tasks.analytics.Reporting
-import org.tasks.billing.analyticsResult
-import org.tasks.billing.checkoutResult
-import org.tasks.billing.logStripeRestore
 import org.tasks.billing.BillingCatalog
+import org.tasks.billing.BillingOption
+import org.tasks.billing.BillingProvider
 import org.tasks.billing.StripeChange
 import org.tasks.billing.StripeCheckout
 import org.tasks.billing.StripeCheckouts
 import org.tasks.billing.StripeCollection
-import org.tasks.billing.BillingOption
-import org.tasks.billing.BillingProvider
 import org.tasks.billing.StripePlan
 import org.tasks.billing.StripeRestoreOutcome
 import org.tasks.billing.UnlockSource
+import org.tasks.billing.analyticsResult
+import org.tasks.billing.checkoutResult
+import org.tasks.billing.logStripeRestore
 import org.tasks.time.DateTimeUtils2.currentTimeMillis
 
 private const val TAG = "StripeCheckout"
@@ -45,7 +45,6 @@ open class StripeCheckoutViewModel(
     private val reporting: Reporting,
     private val background: CoroutineScope,
 ) : ViewModel() {
-
     data class ViewState(
         val catalog: BillingCatalog = BillingCatalog(),
         val loadingPrices: Boolean = true,
@@ -73,7 +72,9 @@ open class StripeCheckoutViewModel(
 
         data object PurchaseGone : Notice
 
-        data class AccountInUse(val existingAccount: String) : Notice
+        data class AccountInUse(
+            val existingAccount: String,
+        ) : Notice
 
         data object Expired : Notice
 
@@ -103,7 +104,9 @@ open class StripeCheckoutViewModel(
 
     private var pollJob: Job? = null
 
-    private class Attempt(val sku: String) {
+    private class Attempt(
+        val sku: String,
+    ) {
         var code: String = ""
         var expiresAt: Long = 0L
         var launched = false
@@ -138,16 +141,23 @@ open class StripeCheckoutViewModel(
         if (_viewState.value.busy || _viewState.value.confirmChange != null) return
         val plan = _viewState.value.plan
         when {
-            plan == null || !plan.canChange -> purchase(price)
-            plan.sku == price.sku && !plan.resumable -> return
+            plan == null || !plan.canChange -> {
+                purchase(price)
+            }
+
+            plan.sku == price.sku && !plan.resumable -> {
+                return
+            }
+
             else -> {
                 changing = startAttempt(price)
                 _viewState.update {
                     it.copy(
-                        confirmChange = PendingChange(
-                            price = price,
-                            trialEnd = plan.trialEnd,
-                        )
+                        confirmChange =
+                            PendingChange(
+                                price = price,
+                                trialEnd = plan.trialEnd,
+                            ),
                     )
                 }
             }
@@ -227,7 +237,10 @@ open class StripeCheckoutViewModel(
 
     fun planChangeHandled() = _viewState.update { it.copy(planChanged = false) }
 
-    private fun purchase(price: BillingOption, launched: Attempt? = null) {
+    private fun purchase(
+        price: BillingOption,
+        launched: Attempt? = null,
+    ) {
         lingerIfLeft()
         pollJob?.cancel()
         pollJob = null
@@ -236,12 +249,13 @@ open class StripeCheckoutViewModel(
         _viewState.update { it.copy(busySku = price.sku, notice = null) }
         viewModelScope.launch {
             val attempt = launched ?: Attempt(price.sku).also { attempts.add(it) }
-            val checkout = attempt.guarded {
-                purchases.createCheckout(price).also { checkout ->
-                    checkout.errorReason?.let { fail(attempt, it) }
-                    if (checkout is StripeCheckout.Collected) restored(attempt, checkout.outcome)
+            val checkout =
+                attempt.guarded {
+                    purchases.createCheckout(price).also { checkout ->
+                        checkout.errorReason?.let { fail(attempt, it) }
+                        if (checkout is StripeCheckout.Collected) restored(attempt, checkout.outcome)
+                    }
                 }
-            }
             when (checkout) {
                 is StripeCheckout.Started -> {
                     if (!attempt.launched) markLaunched(attempt)
@@ -251,36 +265,57 @@ open class StripeCheckoutViewModel(
                     _viewState.update { it.copy(checkoutUrl = checkout.url) }
                     poll(attempt)
                 }
-                is StripeCheckout.AccountInUse ->
+
+                is StripeCheckout.AccountInUse -> {
                     finish(Notice.AccountInUse(checkout.existingAccount))
+                }
+
                 is StripeCheckout.Collected -> {
                     refreshPlan()
                     finish(checkout.outcome.notice)
                 }
+
                 is StripeCheckout.SubscriptionExists -> {
                     Logger.w(TAG) { "Checkout refused: this account already pays for ${checkout.product}" }
                     refreshPlan()
                     if (!attempt.launched) markLaunched(attempt)
                     changeNow(price, attempt, sellInstead = false)
                 }
+
                 StripeCheckout.AccountLinkConflict -> {
                     Logger.e(TAG) { "Checkout refused: the account holds another customer" }
                     finish(Notice.AccountLinkConflict)
                 }
-                StripeCheckout.RestoreRequired -> finish(Notice.RestoreRequired)
-                StripeCheckout.RateLimited -> finish(Notice.RateLimited)
-                StripeCheckout.Unavailable -> finish(Notice.Unavailable)
+
+                StripeCheckout.RestoreRequired -> {
+                    finish(Notice.RestoreRequired)
+                }
+
+                StripeCheckout.RateLimited -> {
+                    finish(Notice.RateLimited)
+                }
+
+                StripeCheckout.Unavailable -> {
+                    finish(Notice.Unavailable)
+                }
+
                 StripeCheckout.UnknownPrice -> {
                     Logger.e(TAG) { "The server does not sell ${price.sku}" }
                     loadCatalog()
                     finish(Notice.Failed)
                 }
-                StripeCheckout.Failed -> finish(Notice.Failed)
+
+                StripeCheckout.Failed -> {
+                    finish(Notice.Failed)
+                }
             }
         }
     }
 
-    private fun change(price: BillingOption, attempt: Attempt) {
+    private fun change(
+        price: BillingOption,
+        attempt: Attempt,
+    ) {
         lingerIfLeft()
         pollJob?.cancel()
         pollJob = null
@@ -295,51 +330,74 @@ open class StripeCheckoutViewModel(
         attempt: Attempt,
         sellInstead: Boolean = true,
     ) {
-        val result = attempt.guarded {
-            purchases.changePlan(price).also { result ->
-                when {
-                    result is StripeChange.Changed ->
-                        terminal(attempt, BillingFlow.PURCHASED, result.resultName)
-                    result != StripeChange.NotLinked || !sellInstead ->
-                        end(attempt, result.resultName)
+        val result =
+            attempt.guarded {
+                purchases.changePlan(price).also { result ->
+                    when {
+                        result is StripeChange.Changed -> {
+                            terminal(attempt, BillingFlow.PURCHASED, result.resultName)
+                        }
+
+                        result != StripeChange.NotLinked || !sellInstead -> {
+                            end(attempt, result.resultName)
+                        }
+                    }
                 }
             }
-        }
         when (result) {
             is StripeChange.Changed -> {
                 refreshPlan(refresh = false)
                 finish(null)
                 _viewState.update { it.copy(planChanged = true) }
             }
-            StripeChange.NotLinked -> if (sellInstead) {
-                _viewState.update { it.copy(plan = null) }
-                purchase(price, launched = attempt)
-            } else {
-                Logger.e(TAG) { "The server refused the sale and then knew no subscription" }
-                finish(Notice.Failed)
+
+            StripeChange.NotLinked -> {
+                if (sellInstead) {
+                    _viewState.update { it.copy(plan = null) }
+                    purchase(price, launched = attempt)
+                } else {
+                    Logger.e(TAG) { "The server refused the sale and then knew no subscription" }
+                    finish(Notice.Failed)
+                }
             }
-            StripeChange.Cancelled -> finish(Notice.SubscriptionCancelled)
-            StripeChange.PurchaseGone -> finish(Notice.PurchaseGone)
+
+            StripeChange.Cancelled -> {
+                finish(Notice.SubscriptionCancelled)
+            }
+
+            StripeChange.PurchaseGone -> {
+                finish(Notice.PurchaseGone)
+            }
+
             StripeChange.NoProofOfPurchase -> {
                 Logger.e(TAG) { "Plan change refused: no proof of purchase the server would take" }
                 refreshPlan()
                 finish(Notice.Failed)
             }
-            StripeChange.RateLimited -> finish(Notice.RateLimited)
+
+            StripeChange.RateLimited -> {
+                finish(Notice.RateLimited)
+            }
+
             StripeChange.UnknownPrice -> {
                 Logger.e(TAG) { "The server does not sell ${price.sku}" }
                 loadCatalog()
                 finish(Notice.Failed)
             }
+
             StripeChange.CardDeclined -> {
                 retryable = price
                 finish(Notice.CardDeclined)
             }
+
             StripeChange.Unavailable -> {
                 retryable = price
                 finish(Notice.ChangeUnavailable)
             }
-            StripeChange.Failed -> finish(Notice.Failed)
+
+            StripeChange.Failed -> {
+                finish(Notice.Failed)
+            }
         }
     }
 
@@ -380,11 +438,12 @@ open class StripeCheckoutViewModel(
                 logCheckout(
                     BillingFlow.QUERY_SKUS_FAILED,
                     sku = null,
-                    result = if (prices == null) {
-                        AnalyticsEvents.Checkout.UNAVAILABLE
-                    } else {
-                        AnalyticsEvents.Checkout.EMPTY_CATALOG
-                    },
+                    result =
+                        if (prices == null) {
+                            AnalyticsEvents.Checkout.UNAVAILABLE
+                        } else {
+                            AnalyticsEvents.Checkout.EMPTY_CATALOG
+                        },
                 )
             }
             return
@@ -412,30 +471,40 @@ open class StripeCheckoutViewModel(
         }
         attempt.watched = true
         background.launch(Dispatchers.Main) {
-            val outcome = when (val first = collect(attempt)) {
-                is StripeCollection.Collected -> first.outcome
-                StripeCollection.Pending,
-                is StripeCollection.RateLimited,
-                StripeCollection.Unreachable -> {
-                    end(attempt, reason)
-                    withTimeoutOrNull(attempt.expiresAt.lifetime) {
-                        awaitCollection(attempt, interval)
+            val outcome =
+                when (val first = collect(attempt)) {
+                    is StripeCollection.Collected -> {
+                        first.outcome
+                    }
+
+                    StripeCollection.Pending,
+                    is StripeCollection.RateLimited,
+                    StripeCollection.Unreachable,
+                    -> {
+                        end(attempt, reason)
+                        withTimeoutOrNull(attempt.expiresAt.lifetime) {
+                            awaitCollection(attempt, interval)
+                        }
+                    }
+
+                    StripeCollection.Gone -> {
+                        end(attempt, AnalyticsEvents.Checkout.GONE)
+                        null
+                    }
+
+                    StripeCollection.SubscriptionInvalid -> {
+                        end(attempt, AnalyticsEvents.Checkout.SUBSCRIPTION_INVALID)
+                        null
                     }
                 }
-                StripeCollection.Gone -> {
-                    end(attempt, AnalyticsEvents.Checkout.GONE)
-                    null
-                }
-                StripeCollection.SubscriptionInvalid -> {
-                    end(attempt, AnalyticsEvents.Checkout.SUBSCRIPTION_INVALID)
-                    null
-                }
-            }
             if (outcome != null && viewModelScope.isActive) collectedLater(attempt, outcome)
         }
     }
 
-    private suspend fun collectedLater(left: Attempt, outcome: StripeRestoreOutcome) {
+    private suspend fun collectedLater(
+        left: Attempt,
+        outcome: StripeRestoreOutcome,
+    ) {
         checkout
             ?.takeIf { it !== left }
             ?.let { abandon(it, AnalyticsEvents.Checkout.SUPERSEDED) }
@@ -444,24 +513,36 @@ open class StripeCheckoutViewModel(
         finish(outcome.notice)
     }
 
-    private suspend fun awaitCollection(attempt: Attempt, interval: Long): StripeRestoreOutcome? {
+    private suspend fun awaitCollection(
+        attempt: Attempt,
+        interval: Long,
+    ): StripeRestoreOutcome? {
         var wait = interval
         var unanswered = 0
         while (true) {
             delay(wait)
             when (val result = collect(attempt)) {
-                is StripeCollection.Collected -> return result.outcome
+                is StripeCollection.Collected -> {
+                    return result.outcome
+                }
+
                 StripeCollection.Gone,
-                StripeCollection.SubscriptionInvalid -> return null
+                StripeCollection.SubscriptionInvalid,
+                -> {
+                    return null
+                }
+
                 StripeCollection.Pending -> {
                     unanswered = 0
                     wait = (wait * 2).coerceAtMost(MAX_ABANDONED_POLL_MILLIS)
                 }
+
                 StripeCollection.Unreachable -> {
                     unanswered++
                     if (unanswered >= MAX_UNANSWERED_POLLS) return null
                     wait = unansweredBackoff(unanswered)
                 }
+
                 is StripeCollection.RateLimited -> {
                     unanswered = 0
                     wait = result.backoff
@@ -471,9 +552,10 @@ open class StripeCheckoutViewModel(
     }
 
     private val Long.lifetime: Long
-        get() = (this - currentTimeMillis())
-            .takeIf { this > 0 && it > 0 }
-            ?: DEFAULT_CODE_LIFETIME_MILLIS
+        get() =
+            (this - currentTimeMillis())
+                .takeIf { this > 0 && it > 0 }
+                ?: DEFAULT_CODE_LIFETIME_MILLIS
 
     private fun poll(
         attempt: Attempt,
@@ -482,20 +564,22 @@ open class StripeCheckoutViewModel(
     ) {
         val window = attempt.expiresAt.lifetime
         pollJob?.cancel()
-        pollJob = viewModelScope.launch {
-            val end = withTimeoutOrNull(window) { pollUntilSettled(attempt, firstWait, onUnsettled) }
-            when {
-                end == null -> {
-                    end(attempt, AnalyticsEvents.Checkout.EXPIRED)
-                    finish(if (quiet) null else Notice.Expired)
-                }
-                else -> {
-                    currentCoroutineContext().ensureActive()
-                    refreshPlan()
-                    finish(end.notice.takeIf { end.collected || !quiet })
+        pollJob =
+            viewModelScope.launch {
+                val end = withTimeoutOrNull(window) { pollUntilSettled(attempt, firstWait, onUnsettled) }
+                when {
+                    end == null -> {
+                        end(attempt, AnalyticsEvents.Checkout.EXPIRED)
+                        finish(if (quiet) null else Notice.Expired)
+                    }
+
+                    else -> {
+                        currentCoroutineContext().ensureActive()
+                        refreshPlan()
+                        finish(end.notice.takeIf { end.collected || !quiet })
+                    }
                 }
             }
-        }
     }
 
     private suspend fun pollUntilSettled(
@@ -513,6 +597,7 @@ open class StripeCheckoutViewModel(
                     unanswered = 0
                     wait = POLL_INTERVAL_MILLIS
                 }
+
                 StripeCollection.Unreachable -> {
                     onUnsettled()
                     unanswered++
@@ -523,17 +608,22 @@ open class StripeCheckoutViewModel(
                     }
                     wait = unansweredBackoff(unanswered)
                 }
+
                 is StripeCollection.RateLimited -> {
                     onUnsettled()
                     unanswered = 0
                     wait = result.backoff
                 }
-                is StripeCollection.Collected ->
+
+                is StripeCollection.Collected -> {
                     return PollEnd(result.outcome.notice, collected = true)
+                }
+
                 StripeCollection.Gone -> {
                     end(attempt, AnalyticsEvents.Checkout.GONE)
                     return PollEnd(Notice.Expired)
                 }
+
                 StripeCollection.SubscriptionInvalid -> {
                     end(attempt, AnalyticsEvents.Checkout.SUBSCRIPTION_INVALID)
                     return PollEnd(Notice.SubscriptionInvalid)
@@ -542,15 +632,19 @@ open class StripeCheckoutViewModel(
         }
     }
 
-    private class PollEnd(val notice: Notice?, val collected: Boolean = false)
+    private class PollEnd(
+        val notice: Notice?,
+        val collected: Boolean = false,
+    )
 
     private fun unansweredBackoff(unanswered: Int): Long =
         (POLL_INTERVAL_MILLIS shl (unanswered - 1))
             .coerceIn(POLL_INTERVAL_MILLIS, MAX_BACKOFF_MILLIS)
 
     private val StripeCollection.RateLimited.backoff: Long
-        get() = (retryAfterMillis ?: RATE_LIMITED_BACKOFF_MILLIS)
-            .coerceIn(POLL_INTERVAL_MILLIS, MAX_BACKOFF_MILLIS)
+        get() =
+            (retryAfterMillis ?: RATE_LIMITED_BACKOFF_MILLIS)
+                .coerceIn(POLL_INTERVAL_MILLIS, MAX_BACKOFF_MILLIS)
 
     private fun finish(notice: Notice?) {
         pollJob = null
@@ -601,29 +695,40 @@ open class StripeCheckoutViewModel(
         log(late)
     }
 
-    private fun fail(attempt: Attempt, result: String) = terminal(
+    private fun fail(
+        attempt: Attempt,
+        result: String,
+    ) = terminal(
         attempt,
         if (attempt.launched) BillingFlow.PURCHASE_UPDATED_FAILED else BillingFlow.PURCHASE_FAILED,
         result,
     )
 
-    private fun end(attempt: Attempt, result: String) {
+    private fun end(
+        attempt: Attempt,
+        result: String,
+    ) {
         if (attempt.launched) terminal(attempt, BillingFlow.PURCHASE_UPDATED_FAILED, result)
     }
 
-    private fun collected(attempt: Attempt, outcome: StripeRestoreOutcome) =
-        terminal(attempt, BillingFlow.PURCHASED, outcome.checkoutResult)
+    private fun collected(
+        attempt: Attempt,
+        outcome: StripeRestoreOutcome,
+    ) = terminal(attempt, BillingFlow.PURCHASED, outcome.checkoutResult)
 
-    private fun restored(attempt: Attempt, outcome: StripeRestoreOutcome) =
-        terminal(attempt, BillingFlow.PURCHASED, outcome.analyticsResult) {
-            reporting.logStripeRestore(outcome)
-        }
-
-    private suspend fun collect(attempt: Attempt): StripeCollection = attempt.guarded {
-        purchases.collectCheckout(attempt.code).also {
-            if (it is StripeCollection.Collected) collected(attempt, it.outcome)
-        }
+    private fun restored(
+        attempt: Attempt,
+        outcome: StripeRestoreOutcome,
+    ) = terminal(attempt, BillingFlow.PURCHASED, outcome.analyticsResult) {
+        reporting.logStripeRestore(outcome)
     }
+
+    private suspend fun collect(attempt: Attempt): StripeCollection =
+        attempt.guarded {
+            purchases.collectCheckout(attempt.code).also {
+                if (it is StripeCollection.Collected) collected(attempt, it.outcome)
+            }
+        }
 
     private suspend fun <T> Attempt.guarded(block: suspend () -> T): T =
         withContext(NonCancellable) {
@@ -642,42 +747,95 @@ open class StripeCheckoutViewModel(
         }.also { currentCoroutineContext().ensureActive() }
 
     private val StripeCheckout.errorReason: String?
-        get() = when (this) {
-            is StripeCheckout.Started,
-            is StripeCheckout.Collected,
-            is StripeCheckout.SubscriptionExists -> null
-            is StripeCheckout.AccountInUse -> AnalyticsEvents.Checkout.ACCOUNT_IN_USE
-            StripeCheckout.AccountLinkConflict -> AnalyticsEvents.Checkout.ACCOUNT_LINK_CONFLICT
-            StripeCheckout.RestoreRequired -> AnalyticsEvents.Checkout.RESTORE_REQUIRED
-            StripeCheckout.RateLimited -> AnalyticsEvents.Checkout.RATE_LIMITED
-            StripeCheckout.Unavailable -> AnalyticsEvents.Checkout.UNAVAILABLE
-            StripeCheckout.UnknownPrice -> AnalyticsEvents.Checkout.UNKNOWN_PRICE
-            StripeCheckout.Failed -> AnalyticsEvents.Checkout.FAILED
-        }
+        get() =
+            when (this) {
+                is StripeCheckout.Started,
+                is StripeCheckout.Collected,
+                is StripeCheckout.SubscriptionExists,
+                -> null
+
+                is StripeCheckout.AccountInUse -> AnalyticsEvents.Checkout.ACCOUNT_IN_USE
+
+                StripeCheckout.AccountLinkConflict -> AnalyticsEvents.Checkout.ACCOUNT_LINK_CONFLICT
+
+                StripeCheckout.RestoreRequired -> AnalyticsEvents.Checkout.RESTORE_REQUIRED
+
+                StripeCheckout.RateLimited -> AnalyticsEvents.Checkout.RATE_LIMITED
+
+                StripeCheckout.Unavailable -> AnalyticsEvents.Checkout.UNAVAILABLE
+
+                StripeCheckout.UnknownPrice -> AnalyticsEvents.Checkout.UNKNOWN_PRICE
+
+                StripeCheckout.Failed -> AnalyticsEvents.Checkout.FAILED
+            }
 
     private val StripeChange.resultName: String
-        get() = when (this) {
-            is StripeChange.Changed ->
-                if (resumed) AnalyticsEvents.Checkout.RESUMED else AnalyticsEvents.Checkout.CHANGED
-            StripeChange.NotLinked -> AnalyticsEvents.Checkout.NOT_LINKED
-            StripeChange.Cancelled -> AnalyticsEvents.Checkout.CANCELLED
-            StripeChange.PurchaseGone -> AnalyticsEvents.Checkout.PURCHASE_GONE
-            StripeChange.NoProofOfPurchase -> AnalyticsEvents.Checkout.NO_PROOF_OF_PURCHASE
-            StripeChange.CardDeclined -> AnalyticsEvents.Checkout.CARD_DECLINED
-            StripeChange.RateLimited -> AnalyticsEvents.Checkout.RATE_LIMITED
-            StripeChange.UnknownPrice -> AnalyticsEvents.Checkout.UNKNOWN_PRICE
-            StripeChange.Unavailable -> AnalyticsEvents.Checkout.UNAVAILABLE
-            StripeChange.Failed -> AnalyticsEvents.Checkout.FAILED
-        }
+        get() =
+            when (this) {
+                is StripeChange.Changed -> {
+                    if (resumed) AnalyticsEvents.Checkout.RESUMED else AnalyticsEvents.Checkout.CHANGED
+                }
+
+                StripeChange.NotLinked -> {
+                    AnalyticsEvents.Checkout.NOT_LINKED
+                }
+
+                StripeChange.Cancelled -> {
+                    AnalyticsEvents.Checkout.CANCELLED
+                }
+
+                StripeChange.PurchaseGone -> {
+                    AnalyticsEvents.Checkout.PURCHASE_GONE
+                }
+
+                StripeChange.NoProofOfPurchase -> {
+                    AnalyticsEvents.Checkout.NO_PROOF_OF_PURCHASE
+                }
+
+                StripeChange.CardDeclined -> {
+                    AnalyticsEvents.Checkout.CARD_DECLINED
+                }
+
+                StripeChange.RateLimited -> {
+                    AnalyticsEvents.Checkout.RATE_LIMITED
+                }
+
+                StripeChange.UnknownPrice -> {
+                    AnalyticsEvents.Checkout.UNKNOWN_PRICE
+                }
+
+                StripeChange.Unavailable -> {
+                    AnalyticsEvents.Checkout.UNAVAILABLE
+                }
+
+                StripeChange.Failed -> {
+                    AnalyticsEvents.Checkout.FAILED
+                }
+            }
 
     private val StripeRestoreOutcome.notice: Notice?
-        get() = when (this) {
-            StripeRestoreOutcome.Restored -> null
-            StripeRestoreOutcome.Ended -> Notice.SubscriptionCancelled
-            StripeRestoreOutcome.NeedsUpgrade -> Notice.NeedsUpgrade
-            is StripeRestoreOutcome.StorageFailed ->
-                if (encryptionFailed) Notice.EncryptionFailed else Notice.Failed
-        }
+        get() =
+            when (this) {
+                StripeRestoreOutcome.Restored -> {
+                    null
+                }
+
+                StripeRestoreOutcome.Ended -> {
+                    Notice.SubscriptionCancelled
+                }
+
+                StripeRestoreOutcome.NeedsUpgrade -> {
+                    Notice.NeedsUpgrade
+                }
+
+                is StripeRestoreOutcome.StorageFailed -> {
+                    if (encryptionFailed) Notice.EncryptionFailed else Notice.Failed
+                }
+
+                is StripeRestoreOutcome.AccountInUse -> {
+                    Notice.AccountInUse(existingAccount = "account_placeholder")
+                }
+            }
 
     companion object {
         const val POLL_INTERVAL_MILLIS = 3_000L
