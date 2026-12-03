@@ -6,10 +6,10 @@ import kotlinx.datetime.TimeZone
 import org.tasks.TasksBuildConfig
 import org.tasks.caldav.GeoUtils.equalish
 import org.tasks.caldav.GeoUtils.toGeo
-import org.tasks.caldav.toLikeString
-import org.tasks.caldav.extensions.toAlarms
 import org.tasks.caldav.extensions.preserving
+import org.tasks.caldav.extensions.toAlarms
 import org.tasks.caldav.extensions.toVAlarms
+import org.tasks.caldav.toLikeString
 import org.tasks.data.TaskSaver
 import org.tasks.data.createDueDate
 import org.tasks.data.createGeofence
@@ -80,8 +80,10 @@ class iCalendar(
     private val vtodoCache: VtodoCache,
     private val notifier: Notifier,
 ) {
-
-    suspend fun setPlace(taskId: Long, geo: Geo?) {
+    suspend fun setPlace(
+        taskId: Long,
+        geo: Geo?,
+    ) {
         if (geo == null) {
             locationDao.getActiveGeofences(taskId).forEach {
                 locationDao.delete(it.geofence)
@@ -89,30 +91,34 @@ class iCalendar(
             }
             return
         }
-        var place: Place? = locationDao.findPlace(
+        var place: Place? =
+            locationDao.findPlace(
                 geo.latitude.toLikeString(),
-                geo.longitude.toLikeString()
-        )
+                geo.longitude.toLikeString(),
+            )
         if (place == null) {
-            place = Place(
-                latitude = geo.latitude,
-                longitude = geo.longitude,
-            ).let {
-                it.copy(id = locationDao.insert(it))
-            }
-            try {
-                geocoder.reverseGeocode(
-                    MapPosition(place.latitude, place.longitude)
-                )?.takeIf { place.distanceTo(it) <= 100 }
-                ?.let { result ->
-                    place = place.copy(
-                        name = result.name,
-                        address = result.address,
-                        phone = result.phone,
-                        url = result.url,
-                    )
-                    locationDao.update(place)
+            place =
+                Place(
+                    latitude = geo.latitude,
+                    longitude = geo.longitude,
+                ).let {
+                    it.copy(id = locationDao.insert(it))
                 }
+            try {
+                geocoder
+                    .reverseGeocode(
+                        MapPosition(place.latitude, place.longitude),
+                    )?.takeIf { place.distanceTo(it) <= 100 }
+                    ?.let { result ->
+                        place =
+                            place.copy(
+                                name = result.name,
+                                address = result.address,
+                                phone = result.phone,
+                                url = result.url,
+                            )
+                        locationDao.update(place)
+                    }
             } catch (e: Exception) {
                 Logger.e(e) { e.message.orEmpty() }
             }
@@ -122,8 +128,8 @@ class iCalendar(
             locationDao.insert(
                 createGeofence(
                     place.uid,
-                    preferences
-                ).copy(task = taskId)
+                    preferences,
+                ).copy(task = taskId),
             )
         } else if (place != existing.place) {
             val geofence = existing.geofence.copy(place = place.uid)
@@ -137,7 +143,7 @@ class iCalendar(
         account: CaldavAccount,
         calendar: CaldavCalendar,
         caldavTask: CaldavTask,
-        task: org.tasks.data.entity.Task
+        task: org.tasks.data.entity.Task,
     ): ByteArray {
         var remoteModel: VTodo? = null
         try {
@@ -159,7 +165,7 @@ class iCalendar(
         account: CaldavAccount,
         caldavTask: CaldavTask,
         task: org.tasks.data.entity.Task,
-        remoteModel: VTodo
+        remoteModel: VTodo,
     ) {
         remoteModel.applyLocal(caldavTask, task)
         val categories = remoteModel.categories
@@ -188,7 +194,7 @@ class iCalendar(
         account: CaldavAccount,
         caldavTask: CaldavTask,
         task: org.tasks.data.entity.Task,
-        remoteModel: VTodo
+        remoteModel: VTodo,
     ): ByteArray {
         applyLocalTo(account, caldavTask, task, remoteModel)
         return remoteModel.serialize().encodeToByteArray()
@@ -201,19 +207,22 @@ class iCalendar(
         remote: VTodo,
         vtodo: String?,
         obj: String? = null,
-        eTag: String? = null
+        eTag: String? = null,
     ) {
         if (existing?.isDeleted() == true) {
             return
         }
-        val task = existing?.task
-            ?.let { taskDao.fetch(it) }
-            ?: org.tasks.data.entity.Task(
-                readOnly = calendar.readOnly(),
-                priority = preferences.defaultPriority(),
-            ).also {
-                taskDao.createNew(it)
-            }
+        val task =
+            existing
+                ?.task
+                ?.let { taskDao.fetch(it) }
+                ?: org.tasks.data.entity
+                    .Task(
+                        readOnly = calendar.readOnly(),
+                        priority = preferences.defaultPriority(),
+                    ).also {
+                        taskDao.createNew(it)
+                    }
         val caldavTask =
             existing
                 ?.copy(task = task.id, obj = existing.obj?.takeIf { it.isNotBlank() } ?: obj)
@@ -225,11 +234,12 @@ class iCalendar(
                 )
         val isNew = caldavTask.id == org.tasks.data.entity.Task.NO_ID
         val dirty = !isNew && dirtyDao.isDirty(caldavTask.id) == true
-        val local = if (account.isOpenTasks) {
-            null
-        } else {
-            vtodoCache.getVtodo(calendar, caldavTask)?.let { fromVtodo(it) }
-        }
+        val local =
+            if (account.isOpenTasks) {
+                null
+            } else {
+                vtodoCache.getVtodo(calendar, caldavTask)?.let { fromVtodo(it) }
+            }
         if (dirty && local == null) {
             if (!account.isOpenTasks) vtodoCache.putVtodo(calendar, caldavTask, vtodo)
             caldavTask.etag = eTag
@@ -290,11 +300,12 @@ class iCalendar(
                     )
                 }
             } else {
-                val merged = mergeReminders(
-                    base = local?.reminders.orEmpty(),
-                    local = localAlarms,
-                    remote = remote.reminders,
-                )
+                val merged =
+                    mergeReminders(
+                        base = local?.reminders.orEmpty(),
+                        local = localAlarms,
+                        remote = remote.reminders,
+                    )
                 alarmService.synchronizeAlarms(caldavTask.task, merged.toMutableSet())
             }
         }
@@ -318,15 +329,17 @@ class iCalendar(
     }
 
     companion object {
-        internal fun acknowledgesLastReminder(remoteAck: Long, reminderLast: Long): Boolean =
-            reminderLast > 0 && remoteAck >= reminderLast.startOfMinute()
+        internal fun acknowledgesLastReminder(
+            remoteAck: Long,
+            reminderLast: Long,
+        ): Boolean = reminderLast > 0 && remoteAck >= reminderLast.startOfMinute()
 
         private const val APPLE_SORT_ORDER = "X-APPLE-SORT-ORDER"
         private const val OC_HIDESUBTASKS = "X-OC-HIDESUBTASKS"
         private const val MOZ_SNOOZE_TIME = "X-MOZ-SNOOZE-TIME"
         private const val MOZ_LASTACK = "X-MOZ-LASTACK"
         private const val HIDE_SUBTASKS = "1"
-        private val PRODID_MATCHER = Regex(".*?PRODID:(.*?)\n.*", RegexOption.DOT_MATCHES_ALL)
+        private val PRODID_MATCHER = Regex("(?s).*?PRODID:(.*?)\n.*")
         private val IGNORE_ALARM = parseICalDateTime("19760401T005545Z")!!
         private val IS_PARENT = { r: RelatedTo -> r.relType == "PARENT" || r.relType.isNullOrBlank() }
 
@@ -334,53 +347,59 @@ class iCalendar(
             task.dueDate = toDueMillis()
         }
 
-        fun ICalDate?.toDueMillis(): Long = when (this) {
-            null -> 0
-            is ICalDate.DateTime -> createDueDate(URGENCY_SPECIFIC_DAY_TIME, millis)
-            is ICalDate.Date -> createDueDate(URGENCY_SPECIFIC_DAY, localMillis())
-        }
+        fun ICalDate?.toDueMillis(): Long =
+            when (this) {
+                null -> 0
+                is ICalDate.DateTime -> createDueDate(URGENCY_SPECIFIC_DAY_TIME, millis)
+                is ICalDate.Date -> createDueDate(URGENCY_SPECIFIC_DAY, localMillis())
+            }
 
-        fun ICalDate?.matchesDue(task: org.tasks.data.entity.Task): Boolean = when (this) {
-            null -> task.dueDate == 0L
-            is ICalDate.DateTime -> toDueMillis() == task.dueDate
-            is ICalDate.Date -> !task.hasDueTime() && task.dueDate > 0 && this == task.dueDate.startOfDay().toICalDate()
-        }
+        fun ICalDate?.matchesDue(task: org.tasks.data.entity.Task): Boolean =
+            when (this) {
+                null -> task.dueDate == 0L
+                is ICalDate.DateTime -> toDueMillis() == task.dueDate
+                is ICalDate.Date -> !task.hasDueTime() && task.dueDate > 0 && this == task.dueDate.startOfDay().toICalDate()
+            }
 
         fun ICalDate?.applyStart(task: org.tasks.data.entity.Task) {
             task.hideUntil = toStartMillis(task)
         }
 
-        fun ICalDate?.toStartMillis(task: org.tasks.data.entity.Task): Long = when (this) {
-            null -> 0
-            is ICalDate.DateTime -> task.createHideUntil(HIDE_UNTIL_SPECIFIC_DAY_TIME, millis)
-            is ICalDate.Date -> task.createHideUntil(HIDE_UNTIL_SPECIFIC_DAY, localMillis())
-        }
+        fun ICalDate?.toStartMillis(task: org.tasks.data.entity.Task): Long =
+            when (this) {
+                null -> 0
+                is ICalDate.DateTime -> task.createHideUntil(HIDE_UNTIL_SPECIFIC_DAY_TIME, millis)
+                is ICalDate.Date -> task.createHideUntil(HIDE_UNTIL_SPECIFIC_DAY, localMillis())
+            }
 
-        fun ICalDate?.matchesStart(task: org.tasks.data.entity.Task): Boolean = when (this) {
-            null -> task.hideUntil == 0L
-            is ICalDate.DateTime -> toStartMillis(task) == task.hideUntil
-            is ICalDate.Date -> !task.hasStartTime() && task.hideUntil > 0 && this == (task.hideUntil + ONE_DAY / 2).toICalDate()
-        }
+        fun ICalDate?.matchesStart(task: org.tasks.data.entity.Task): Boolean =
+            when (this) {
+                null -> task.hideUntil == 0L
+                is ICalDate.DateTime -> toStartMillis(task) == task.hideUntil
+                is ICalDate.Date -> !task.hasStartTime() && task.hideUntil > 0 && this == (task.hideUntil + ONE_DAY / 2).toICalDate()
+            }
 
         fun String.supportsReminders(): Boolean {
             if (contains(NEXTCLOUD_TASKS)) {
-                val (major, minor) = NEXTCLOUD_TASKS_VERSION.find(this)?.destructured
-                    ?: return true
+                val (major, minor) =
+                    NEXTCLOUD_TASKS_VERSION.find(this)?.destructured
+                        ?: return true
                 return major.toInt() > 0 || minor.toInt() >= 17
             }
             return CLIENTS_WITH_REMINDER_SYNC.any { contains(it) }
         }
 
-        fun String.prodId(): String? = PRODID_MATCHER.matchEntire(this)?.groupValues?.get(1)
+        fun String.prodId(): String? = PRODID_MATCHER.find(this)?.groupValues?.get(1)
 
         private const val NEXTCLOUD_TASKS = "Nextcloud Tasks"
         private val NEXTCLOUD_TASKS_VERSION = "Nextcloud Tasks v(\\d+)\\.(\\d+)".toRegex()
 
-        private val CLIENTS_WITH_REMINDER_SYNC = listOf(
-            "tasks.org",
-            "Mozilla.org",
-            "Apple Inc.",
-        )
+        private val CLIENTS_WITH_REMINDER_SYNC =
+            listOf(
+                "tasks.org",
+                "Mozilla.org",
+                "Apple Inc.",
+            )
 
         fun fromVtodo(vtodo: String): VTodo? {
             try {
@@ -399,8 +418,14 @@ class iCalendar(
             set(value) {
                 val first = relatedTo.indexOfFirst(IS_PARENT)
                 when {
-                    value.isNullOrBlank() -> relatedTo.removeAll(IS_PARENT)
-                    first < 0 -> relatedTo.add(RelatedTo(value))
+                    value.isNullOrBlank() -> {
+                        relatedTo.removeAll(IS_PARENT)
+                    }
+
+                    first < 0 -> {
+                        relatedTo.add(RelatedTo(value))
+                    }
+
                     else -> {
                         relatedTo[first] = relatedTo[first].copy(uid = value, relType = "PARENT")
                         for (i in relatedTo.indices.reversed()) {
@@ -436,10 +461,12 @@ class iCalendar(
                 setUnknownProperty(MOZ_SNOOZE_TIME, value?.takeIf { DateTime(it).isAfterNow }?.let { formatICalUtc(it) })
             }
 
-        private fun VTodo.unknownProperty(name: String): String? =
-            unknownProperties.find { it.name.equals(name, ignoreCase = true) }?.value
+        private fun VTodo.unknownProperty(name: String): String? = unknownProperties.find { it.name.equals(name, ignoreCase = true) }?.value
 
-        private fun VTodo.setUnknownProperty(name: String, value: String?) {
+        private fun VTodo.setUnknownProperty(
+            name: String,
+            value: String?,
+        ) {
             val index = unknownProperties.indexOfFirst { it.name.equals(name, ignoreCase = true) }
             when {
                 value == null -> unknownProperties.removeAll { it.name.equals(name, ignoreCase = true) }
@@ -448,28 +475,34 @@ class iCalendar(
             }
         }
 
-        fun VTodo.applyLocal(caldavTask: CaldavTask, task: org.tasks.data.entity.Task) {
+        fun VTodo.applyLocal(
+            caldavTask: CaldavTask,
+            task: org.tasks.data.entity.Task,
+        ) {
             createdAt = newDateTime(task.creationDate).toUTC().millis
             summary = task.title
             description = task.notes
             val allDay = !task.hasDueTime() && !task.hasStartTime()
             val dueDate = if (task.hasDueTime()) task.dueDate else task.dueDate.startOfDay()
-            var startDate = if (task.hasStartTime()) {
-                task.hideUntil.startOfMinute()
-            } else {
-                task.hideUntil.startOfDay()
-            }
-            due = if (dueDate > 0) {
-                startDate = min(dueDate, startDate)
-                if (allDay) dueDate.toICalDate() else dueDate.toICalDateTime()
-            } else {
-                null
-            }
-            dtStart = if (startDate > 0) {
-                if (allDay) startDate.toICalDate() else startDate.toICalDateTime()
-            } else {
-                null
-            }
+            var startDate =
+                if (task.hasStartTime()) {
+                    task.hideUntil.startOfMinute()
+                } else {
+                    task.hideUntil.startOfDay()
+                }
+            due =
+                if (dueDate > 0) {
+                    startDate = min(dueDate, startDate)
+                    if (allDay) dueDate.toICalDate() else dueDate.toICalDateTime()
+                } else {
+                    null
+                }
+            dtStart =
+                if (startDate > 0) {
+                    if (allDay) startDate.toICalDate() else startDate.toICalDateTime()
+                } else {
+                    null
+                }
             if (task.isCompleted) {
                 completedAt = task.completionDate
                 status = TodoStatus.COMPLETED
@@ -479,43 +512,58 @@ class iCalendar(
                     completedAt = null
                     percentComplete = null
                 }
-                status = when (task.status) {
-                    org.tasks.data.entity.Task.Status.IN_PROCESS -> TodoStatus.IN_PROCESS
-                    org.tasks.data.entity.Task.Status.CANCELLED -> TodoStatus.CANCELLED
-                    else -> status?.takeUnless { it.isKnownOtherThanNeedsAction() }
-                }
+                status =
+                    when (task.status) {
+                        org.tasks.data.entity.Task.Status.IN_PROCESS -> TodoStatus.IN_PROCESS
+                        org.tasks.data.entity.Task.Status.CANCELLED -> TodoStatus.CANCELLED
+                        else -> status?.takeUnless { it.isKnownOtherThanNeedsAction() }
+                    }
             }
-            rRule = if (task.isRecurring) {
-                try {
-                    Recur.parse(task.recurrence!!)
-                } catch (e: IllegalArgumentException) {
-                    Logger.e(e) { e.message.orEmpty() }
+            rRule =
+                if (task.isRecurring) {
+                    try {
+                        Recur.parse(task.recurrence!!)
+                    } catch (e: IllegalArgumentException) {
+                        Logger.e(e) { e.message.orEmpty() }
+                        null
+                    }
+                } else {
                     null
                 }
-            } else {
-                null
-            }
             lastModified = newDateTime(task.modificationDate).toUTC().millis
-            priority = when (task.priority) {
-                org.tasks.data.entity.Task.Priority.NONE -> 0
-                org.tasks.data.entity.Task.Priority.MEDIUM -> 5
-                org.tasks.data.entity.Task.Priority.HIGH ->
-                    if (priority < 5) max(1, priority) else 1
-                else -> if (priority > 5) min(9, priority) else 9
-            }
+            priority =
+                when (task.priority) {
+                    org.tasks.data.entity.Task.Priority.NONE -> {
+                        0
+                    }
+
+                    org.tasks.data.entity.Task.Priority.MEDIUM -> {
+                        5
+                    }
+
+                    org.tasks.data.entity.Task.Priority.HIGH -> {
+                        if (priority < 5) max(1, priority) else 1
+                    }
+
+                    else -> {
+                        if (priority > 5) min(9, priority) else 9
+                    }
+                }
             parent = caldavTask.remoteParent?.takeIf { it.isNotBlank() }
             order = task.order
             collapsed = task.isCollapsed
         }
 
         val List<VAlarm>.filtered: List<VAlarm>
-            get() = filter { it.action == "DISPLAY" || it.action == "AUDIO" }
-                .filter { it.trigger is Trigger.Absolute || it.trigger is Trigger.Relative }
-                .filterNot { (it.trigger as? Trigger.Absolute)?.millis == IGNORE_ALARM }
+            get() =
+                filter { it.action == "DISPLAY" || it.action == "AUDIO" }
+                    .filter { it.trigger is Trigger.Absolute || it.trigger is Trigger.Relative }
+                    .filterNot { (it.trigger as? Trigger.Absolute)?.millis == IGNORE_ALARM }
 
         val VTodo.reminders: List<Alarm>
-            get() = alarms.filtered.toAlarms().let { alarms ->
-                snooze?.let { time -> alarms.plus(Alarm(time = time, type = TYPE_SNOOZE))} ?: alarms
-            }
+            get() =
+                alarms.filtered.toAlarms().let { alarms ->
+                    snooze?.let { time -> alarms.plus(Alarm(time = time, type = TYPE_SNOOZE)) } ?: alarms
+                }
     }
 }

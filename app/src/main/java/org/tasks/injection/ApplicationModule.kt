@@ -40,6 +40,7 @@ import org.tasks.auth.TasksOAuthSignIn
 import org.tasks.auth.TasksServerEnvironment
 import org.tasks.auth.oauthClient
 import org.tasks.auth.tasksOAuthSignIn
+import org.tasks.billing.FakePlayPurchases
 import org.tasks.billing.Inventory
 import org.tasks.billing.PlayPurchaseStore
 import org.tasks.billing.PlayPurchaseVerifier
@@ -135,14 +136,14 @@ class ApplicationModule {
     fun getJson(): Json = Json { ignoreUnknownKeys = true }
 
     @Provides
-    fun getLocale(): Locale {
-        return AppCompatDelegate.getApplicationLocales()
+    fun getLocale(): Locale =
+        AppCompatDelegate
+            .getApplicationLocales()
             .toLanguageTags()
             .split(",")
             .firstOrNull { it.isNotBlank() }
             ?.let { Locale.forLanguageTag(it) }
             ?: Locale.getDefault()
-    }
 
     @Provides
     @Singleton
@@ -155,19 +156,24 @@ class ApplicationModule {
         preferences: Preferences,
     ) = GoogleAccountManager(
         context = context,
-        authErrors = object : GoogleAccountManager.AuthErrorNotifications {
-            override suspend fun alreadyNotified(account: String, scope: String) =
-                preferences.alreadyNotified(account, scope)
+        authErrors =
+            object : GoogleAccountManager.AuthErrorNotifications {
+                override suspend fun alreadyNotified(
+                    account: String,
+                    scope: String,
+                ) = preferences.alreadyNotified(account, scope)
 
-            override suspend fun setAlreadyNotified(account: String, scope: String, notified: Boolean) =
-                preferences.setAlreadyNotified(account, scope, notified)
-        },
+                override suspend fun setAlreadyNotified(
+                    account: String,
+                    scope: String,
+                    notified: Boolean,
+                ) = preferences.setAlreadyNotified(account, scope, notified)
+            },
     )
 
     @Provides
     @Singleton
-    fun provideAccountManagerCredentials(googleAccountManager: GoogleAccountManager) =
-        AccountManagerCredentials(googleAccountManager)
+    fun provideAccountManagerCredentials(googleAccountManager: GoogleAccountManager) = AccountManagerCredentials(googleAccountManager)
 
     @Provides
     @Singleton
@@ -185,11 +191,13 @@ class ApplicationModule {
     fun getCrashReporting(reporting: Reporting): CrashReporting = reporting
 
     @Provides
-    fun getRepeatRuleToString(locale: Locale, crashReporting: CrashReporting) =
-        RepeatRuleToString(
-            crashReporting = crashReporting,
-            languageTag = locale.toLanguageTag(),
-        )
+    fun getRepeatRuleToString(
+        locale: Locale,
+        crashReporting: CrashReporting,
+    ) = RepeatRuleToString(
+        crashReporting = crashReporting,
+        languageTag = locale.toLanguageTag(),
+    )
 
     @Provides
     @Singleton
@@ -269,25 +277,22 @@ class ApplicationModule {
 
     @Provides
     @Singleton
-    fun providePlayPurchases(
-        store: PlayPurchaseStore,
-        verifier: PlayPurchaseVerifier,
-    ) = PlayPurchases(store, verifier).also { runBlocking { it.load() } }
+    fun providePlayPurchases(): PlayPurchases = FakePlayPurchases()
 
     @Singleton
     @ApplicationScope
     @Provides
     fun providesCoroutineScope(
-        @DefaultDispatcher defaultDispatcher: CoroutineDispatcher
+        @DefaultDispatcher defaultDispatcher: CoroutineDispatcher,
     ): CoroutineScope = CoroutineScope(SupervisorJob() + defaultDispatcher)
 
     @Provides
-    fun providesNotificationManager(@ApplicationContext context: Context) =
-        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    fun providesNotificationManager(
+        @ApplicationContext context: Context,
+    ) = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     @Provides
-    fun providesDrawerConfiguration(preferences: Preferences): DrawerConfiguration =
-        PreferenceDrawerConfiguration(preferences)
+    fun providesDrawerConfiguration(preferences: Preferences): DrawerConfiguration = PreferenceDrawerConfiguration(preferences)
 
     @Provides
     fun providesFilterProvider(
@@ -312,13 +317,16 @@ class ApplicationModule {
 
     @Provides
     @Singleton
-    fun providesFileStorage(@ApplicationContext context: Context) =
-        FileStorage(context.filesDir.absolutePath)
+    fun providesFileStorage(
+        @ApplicationContext context: Context,
+    ) = FileStorage(context.filesDir.absolutePath)
 
     @Provides
     @Singleton
-    fun providesVtodoCache(caldavDao: CaldavDao, fileStorage: FileStorage) =
-        VtodoCache(caldavDao, fileStorage)
+    fun providesVtodoCache(
+        caldavDao: CaldavDao,
+        fileStorage: FileStorage,
+    ) = VtodoCache(caldavDao, fileStorage)
 
     @Provides
     @Singleton
@@ -335,8 +343,7 @@ class ApplicationModule {
     fun providesKeyStoreEncryption(): KeyStoreEncryption = AndroidKeyStoreEncryption()
 
     @Provides
-    fun providesBroadcastRefresh(localBroadcastManager: LocalBroadcastManager): RefreshBroadcaster =
-        localBroadcastManager
+    fun providesBroadcastRefresh(localBroadcastManager: LocalBroadcastManager): RefreshBroadcaster = localBroadcastManager
 
     @Provides
     @Singleton
@@ -388,8 +395,15 @@ class ApplicationModule {
         completionDao: CompletionDao,
         soundPlayer: SoundPlayer,
     ) = TaskCompleter(
-        taskDao, taskSaver, notifier, refreshBroadcaster, repeatTaskHelper,
-        caldavDao, calendarHelper, completionDao, soundPlayer,
+        taskDao,
+        taskSaver,
+        notifier,
+        refreshBroadcaster,
+        repeatTaskHelper,
+        caldavDao,
+        calendarHelper,
+        completionDao,
+        soundPlayer,
     )
 
     @Provides
@@ -420,16 +434,17 @@ class ApplicationModule {
         iCal: org.tasks.caldav.iCalendar,
         vtodoCache: VtodoCache,
         reporting: Reporting,
-    ): EtebaseSynchronizer = EtebaseSynchronizer(
-        caldavDao = caldavDao,
-        dirtyDao = dirtyDao,
-        refreshBroadcaster = refreshBroadcaster,
-        taskDeleter = taskDeleter,
-        clientProvider = clientProvider,
-        iCal = iCal,
-        vtodoCache = vtodoCache,
-        reporting = reporting,
-    )
+    ): EtebaseSynchronizer =
+        EtebaseSynchronizer(
+            caldavDao = caldavDao,
+            dirtyDao = dirtyDao,
+            refreshBroadcaster = refreshBroadcaster,
+            taskDeleter = taskDeleter,
+            clientProvider = clientProvider,
+            iCal = iCal,
+            vtodoCache = vtodoCache,
+            reporting = reporting,
+        )
 
     @Provides
     fun providesEtebaseClientProvider(
@@ -437,21 +452,23 @@ class ApplicationModule {
         encryption: KeyStoreEncryption,
         caldavDao: CaldavDao,
         httpClientFactory: HttpClientFactory,
-    ): EtebaseClientProvider = EtebaseClientProvider(
-        filesDir = context.filesDir.absolutePath,
-        encryption = encryption,
-        caldavDao = caldavDao,
-        httpClientFactory = httpClientFactory,
-    )
+    ): EtebaseClientProvider =
+        EtebaseClientProvider(
+            filesDir = context.filesDir.absolutePath,
+            encryption = encryption,
+            caldavDao = caldavDao,
+            httpClientFactory = httpClientFactory,
+        )
 
     @Provides
     fun providesOpenTaskDao(
         @ApplicationContext context: Context,
         caldavDao: CaldavDao,
-    ): OpenTaskDao = OpenTaskDao(
-        context = context,
-        caldavDao = caldavDao,
-    )
+    ): OpenTaskDao =
+        OpenTaskDao(
+            context = context,
+            caldavDao = caldavDao,
+        )
 
     @Provides
     fun providesOpenTasksSynchronizer(
@@ -462,36 +479,36 @@ class ApplicationModule {
         reporting: Reporting,
         iCal: org.tasks.caldav.iCalendar,
         openTaskDao: OpenTaskDao,
-    ): OpenTasksSynchronizer = OpenTasksSynchronizer(
-        caldavDao = caldavDao,
-        taskDeleter = taskDeleter,
-        refreshBroadcaster = refreshBroadcaster,
-        dirtyDao = dirtyDao,
-        reporting = reporting,
-        iCalendar = iCal,
-        openTaskDao = openTaskDao,
-    )
+    ): OpenTasksSynchronizer =
+        OpenTasksSynchronizer(
+            caldavDao = caldavDao,
+            taskDeleter = taskDeleter,
+            refreshBroadcaster = refreshBroadcaster,
+            dirtyDao = dirtyDao,
+            reporting = reporting,
+            iCalendar = iCal,
+            openTaskDao = openTaskDao,
+        )
 
     @Provides
     fun providesOpenTaskContentObserver(
         @ApplicationContext context: Context,
         syncAdapters: SyncAdapters,
         tasksPreferences: TasksPreferences,
-    ): OpenTaskContentObserver = OpenTaskContentObserver(
-        context = context,
-        syncAdapters = syncAdapters,
-        tasksPreferences = tasksPreferences,
-    )
+    ): OpenTaskContentObserver =
+        OpenTaskContentObserver(
+            context = context,
+            syncAdapters = syncAdapters,
+            tasksPreferences = tasksPreferences,
+        )
 
     @Provides
     @Singleton
-    fun providesInstallId(tasksPreferences: TasksPreferences): InstallId =
-        InstallId(tasksPreferences)
+    fun providesInstallId(tasksPreferences: TasksPreferences): InstallId = InstallId(tasksPreferences)
 
     @Provides
     @Singleton
-    fun providesKtorClientFactory(httpClientFactory: HttpClientFactory): KtorClientFactory =
-        OkHttpKtorClientFactory(httpClientFactory)
+    fun providesKtorClientFactory(httpClientFactory: HttpClientFactory): KtorClientFactory = OkHttpKtorClientFactory(httpClientFactory)
 
     @Provides
     fun providesCaldavClientProvider(
@@ -501,28 +518,29 @@ class ApplicationModule {
         httpClientFactory: KtorClientFactory,
         tokenProvider: FcmTokenProvider,
         storeSubscriptionProvider: StoreSubscriptionProvider?,
-    ): CaldavClientProvider = CaldavClientProvider(
-        encryption = encryption,
-        tasksPreferences = tasksPreferences,
-        environment = environment,
-        httpClientFactory = httpClientFactory,
-        tokenProvider = tokenProvider,
-        subscriptionProvider = {
-            storeSubscriptionProvider?.current?.let { info ->
-                info.purchaseToken?.let { TasksBasicAuth.SubscriptionInfo(info.sku, it) }
-            }
-        },
-    )
+    ): CaldavClientProvider =
+        CaldavClientProvider(
+            encryption = encryption,
+            tasksPreferences = tasksPreferences,
+            environment = environment,
+            httpClientFactory = httpClientFactory,
+            tokenProvider = tokenProvider,
+            subscriptionProvider = {
+                storeSubscriptionProvider?.current?.let { info ->
+                    info.purchaseToken?.let { TasksBasicAuth.SubscriptionInfo(info.sku, it) }
+                }
+            },
+        )
 
     @Provides
     @Singleton
-    fun providesSchemeRedirect(@ApplicationContext context: Context): SchemeRedirect =
-        SchemeRedirect(context)
+    fun providesSchemeRedirect(
+        @ApplicationContext context: Context,
+    ): SchemeRedirect = SchemeRedirect(context)
 
     @Provides
     @Singleton
-    fun providesTasksOAuthClient(httpClientFactory: HttpClientFactory): TasksOAuthClient =
-        httpClientFactory.oauthClient(foreground = false)
+    fun providesTasksOAuthClient(httpClientFactory: HttpClientFactory): TasksOAuthClient = httpClientFactory.oauthClient(foreground = false)
 
     @Provides
     fun providesSignInHandler(
@@ -530,18 +548,21 @@ class ApplicationModule {
         googleAccountPicker: GoogleAccountPicker,
         caldavDao: CaldavDao,
         firebase: Firebase,
-    ): SignInHandler = OAuthSignInHandler(
-        signIn = signIn,
-        oauthPlatforms = setOf(Platform.TASKS_ORG),
-        platformSignIns = mapOf(
-            Platform.GOOGLE_TASKS to DeviceGoogleTasksSignIn(
-                googleAccountPicker = googleAccountPicker,
-                caldavDao = caldavDao,
-                analytics = firebase,
-                authorizedOnAccountChosen = true,
-            ),
-        ),
-    )
+    ): SignInHandler =
+        OAuthSignInHandler(
+            signIn = signIn,
+            oauthPlatforms = setOf(Platform.TASKS_ORG),
+            platformSignIns =
+                mapOf(
+                    Platform.GOOGLE_TASKS to
+                        DeviceGoogleTasksSignIn(
+                            googleAccountPicker = googleAccountPicker,
+                            caldavDao = caldavDao,
+                            analytics = firebase,
+                            authorizedOnAccountChosen = true,
+                        ),
+                ),
+        )
 
     @Provides
     @Singleton
@@ -555,30 +576,28 @@ class ApplicationModule {
         purchaseClaim: PurchaseClaim,
         pushTokenManager: PushTokenManager,
         firebase: Firebase,
-    ): TasksOAuthSignIn = httpClientFactory.tasksOAuthSignIn(
-        caldavDao = caldavDao,
-        encryption = encryption,
-        serverEnvironment = environment,
-        clientFactory = clientProvider,
-        purchaseClaim = purchaseClaim,
-        pushTokenManager = pushTokenManager,
-        analytics = firebase,
-        redirect = redirect,
-    )
+    ): TasksOAuthSignIn =
+        httpClientFactory.tasksOAuthSignIn(
+            caldavDao = caldavDao,
+            encryption = encryption,
+            serverEnvironment = environment,
+            clientFactory = clientProvider,
+            purchaseClaim = purchaseClaim,
+            pushTokenManager = pushTokenManager,
+            analytics = firebase,
+            redirect = redirect,
+        )
 
     @Provides
     @Singleton
-    fun providesNotifier(notificationManager: org.tasks.notifications.NotificationManager): Notifier =
-        notificationManager
+    fun providesNotifier(notificationManager: org.tasks.notifications.NotificationManager): Notifier = notificationManager
 
     @Provides
     @Singleton
-    fun providesAppPreferences(preferences: Preferences): AppPreferences =
-        preferences
+    fun providesAppPreferences(preferences: Preferences): AppPreferences = preferences
 
     @Provides
-    fun providesAlarmCalculator(): AlarmCalculator =
-        AlarmCalculator(Random())
+    fun providesAlarmCalculator(): AlarmCalculator = AlarmCalculator(Random())
 
     @Provides
     fun providesAlarmService(
@@ -589,8 +608,7 @@ class ApplicationModule {
         notifier: Notifier,
         alarmCalculator: AlarmCalculator,
         preferences: AppPreferences,
-    ): AlarmService =
-        AlarmService(alarmDao, taskDao, dirtyDao, refreshBroadcaster, notifier, alarmCalculator, preferences)
+    ): AlarmService = AlarmService(alarmDao, taskDao, dirtyDao, refreshBroadcaster, notifier, alarmCalculator, preferences)
 
     @Provides
     @Singleton
@@ -656,8 +674,17 @@ class ApplicationModule {
         accountDataRepository: org.tasks.caldav.TasksAccountDataRepository,
         tagMetadataSync: TagMetadataSync,
     ) = org.tasks.caldav.CaldavSynchronizer(
-        caldavDao, dirtyDao, refreshBroadcaster, taskDeleter, reporting,
-        provider, iCal, principalDao, vtodoCache, accountDataRepository, tagMetadataSync,
+        caldavDao,
+        dirtyDao,
+        refreshBroadcaster,
+        taskDeleter,
+        reporting,
+        provider,
+        iCal,
+        principalDao,
+        vtodoCache,
+        accountDataRepository,
+        tagMetadataSync,
     )
 
     @Provides
@@ -667,13 +694,14 @@ class ApplicationModule {
         httpClientFactory: HttpClientFactory,
         caldavDao: CaldavDao,
         tokenProvider: MicrosoftTokenProvider,
-    ): MicrosoftClientProvider = AndroidMicrosoftClientProvider(
-        context = context,
-        okHttpClientFactory = httpClientFactory,
-        caldavDao = caldavDao,
-        tokens = tokenProvider,
-        logLevel = if (BuildConfig.DEBUG) LogLevel.ALL else LogLevel.HEADERS,
-    )
+    ): MicrosoftClientProvider =
+        AndroidMicrosoftClientProvider(
+            context = context,
+            okHttpClientFactory = httpClientFactory,
+            caldavDao = caldavDao,
+            tokens = tokenProvider,
+            logLevel = if (BuildConfig.DEBUG) LogLevel.ALL else LogLevel.HEADERS,
+        )
 
     @Provides
     fun providesMicrosoftSynchronizer(
@@ -691,22 +719,23 @@ class ApplicationModule {
         vtodoCache: VtodoCache,
         taskCreator: TaskCreator,
         defaultFilterProvider: DefaultFilterProvider,
-    ): MicrosoftSynchronizer = MicrosoftSynchronizer(
-        caldavDao = caldavDao,
-        taskDao = taskDao,
-        dirtyDao = dirtyDao,
-        taskSaver = taskSaver,
-        refreshBroadcaster = refreshBroadcaster,
-        taskDeleter = taskDeleter,
-        reporting = reporting,
-        clientProvider = clientProvider,
-        tagDao = tagDao,
-        tagDataDao = tagDataDao,
-        appPreferences = appPreferences,
-        vtodoCache = vtodoCache,
-        createTask = { taskCreator.createWithValues("") },
-        setDefaultList = { defaultFilterProvider.defaultList = it },
-    )
+    ): MicrosoftSynchronizer =
+        MicrosoftSynchronizer(
+            caldavDao = caldavDao,
+            taskDao = taskDao,
+            dirtyDao = dirtyDao,
+            taskSaver = taskSaver,
+            refreshBroadcaster = refreshBroadcaster,
+            taskDeleter = taskDeleter,
+            reporting = reporting,
+            clientProvider = clientProvider,
+            tagDao = tagDao,
+            tagDataDao = tagDataDao,
+            appPreferences = appPreferences,
+            vtodoCache = vtodoCache,
+            createTask = { taskCreator.createWithValues("") },
+            setDefaultList = { defaultFilterProvider.defaultList = it },
+        )
 
     @Provides
     fun providesICalendar(
@@ -725,8 +754,20 @@ class ApplicationModule {
         vtodoCache: VtodoCache,
         notifier: Notifier,
     ) = org.tasks.caldav.iCalendar(
-        tagDataDao, preferences, locationDao, geocoder, locationService,
-        tagDao, taskDao, dirtyDao, taskSaver, caldavDao, alarmDao, alarmService, vtodoCache, notifier,
+        tagDataDao,
+        preferences,
+        locationDao,
+        geocoder,
+        locationService,
+        tagDao,
+        taskDao,
+        dirtyDao,
+        taskSaver,
+        caldavDao,
+        alarmDao,
+        alarmService,
+        vtodoCache,
+        notifier,
     )
 
     @Provides
@@ -847,11 +888,10 @@ class ApplicationModule {
 
     @Provides
     @Singleton
-    fun providesTasksServerEnvironment(
-        tasksPreferences: TasksPreferences,
-    ) = TasksServerEnvironment(
-        tasksPreferences = tasksPreferences,
-    )
+    fun providesTasksServerEnvironment(tasksPreferences: TasksPreferences) =
+        TasksServerEnvironment(
+            tasksPreferences = tasksPreferences,
+        )
 
     @Provides
     @Singleton

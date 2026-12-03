@@ -11,6 +11,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -3147,6 +3148,8 @@ private fun SettingsScreen(
     val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val navigator = rememberListDetailPaneScaffoldNavigator<SettingsPane>()
     val scope = rememberCoroutineScope()
+    var showTagEditor by remember { mutableStateOf(false) }
+    var selectedTagData by remember { mutableStateOf<TagData?>(null) }
     val selectedContent =
         navigator.currentDestination
             ?.takeIf { it.pane == ListDetailPaneScaffoldRole.Detail }
@@ -3358,7 +3361,34 @@ private fun SettingsScreen(
                             onNavigateBack = {
                                 scope.launch { navigator.navigateBack() }
                             },
+                            onItemClick = { item ->
+                                if (item is org.tasks.filters.TagFilter) {
+                                    selectedTagData = item.tagData
+                                    showTagEditor = true
+                                }
+                            },
+                            onCreateNew = { subheader ->
+                                if (subheader.title?.contains("tags", ignoreCase = true) == true) {
+                                    selectedTagData = org.tasks.data.entity.TagData()
+                                    showTagEditor = true
+                                }
+                            },
                         )
+                        if (showTagEditor && selectedTagData != null) {
+                            TagSettingsDialog(
+                                tagData = selectedTagData!!,
+                                isDark = isSystemInDarkTheme(),
+                                onDismiss = { _ ->
+                                    showTagEditor = false
+                                    selectedTagData = null
+                                },
+                                onDeleted = {
+                                    showTagEditor = false
+                                    selectedTagData = null
+                                },
+                                onSubscribe = { },
+                            )
+                        }
                     }
 
                     is org.tasks.compose.settings.SettingsDestination.WorksWith -> {

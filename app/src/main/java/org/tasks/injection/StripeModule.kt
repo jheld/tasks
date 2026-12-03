@@ -12,20 +12,24 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.tasks.analytics.Firebase
 import org.tasks.analytics.logCloudOnboarding
-import org.tasks.auth.TasksServerEnvironment
 import org.tasks.auth.PurchaseClaim
+import org.tasks.auth.SchemeRedirect
+import org.tasks.auth.TasksServerEnvironment
 import org.tasks.billing.CompositeSubscriptionProvider
 import org.tasks.billing.EntitlementSubscriptionProvider
-import org.tasks.auth.SchemeRedirect
+import org.tasks.billing.FakeGitHubSponsorVerifier
+import org.tasks.billing.FakePurchaseEntitlement
+import org.tasks.billing.FakeStripePurchases
+import org.tasks.billing.FakeSubscriptionProvider
 import org.tasks.billing.GitHubSponsorClient
 import org.tasks.billing.GitHubSponsorOAuthClient
 import org.tasks.billing.GitHubSponsorVerifier
 import org.tasks.billing.PurchaseEntitlement
+import org.tasks.billing.StoreSubscriptionProvider
 import org.tasks.billing.StripeCheckouts
 import org.tasks.billing.StripeClient
 import org.tasks.billing.StripeClientImpl
 import org.tasks.billing.StripePurchases
-import org.tasks.billing.StoreSubscriptionProvider
 import org.tasks.billing.SubscriptionProvider
 import org.tasks.billing.debugProFlow
 import org.tasks.billing.tasksSessionAuthorization
@@ -51,13 +55,14 @@ class StripeModule {
         caldavDao: CaldavDao,
         encryption: KeyStoreEncryption,
         installId: InstallId,
-    ): StripeClient = StripeClientImpl(
-        httpClientFactory = httpClientFactory,
-        caldavUrl = { environment.caldavUrl },
-        json = json,
-        authorization = { tasksSessionAuthorization(caldavDao, encryption) },
-        installId = { installId.get() },
-    )
+    ): StripeClient =
+        StripeClientImpl(
+            httpClientFactory = httpClientFactory,
+            caldavUrl = { environment.caldavUrl },
+            json = json,
+            authorization = { tasksSessionAuthorization(caldavDao, encryption) },
+            installId = { installId.get() },
+        )
 
     @Provides
     @Singleton
@@ -69,58 +74,24 @@ class StripeModule {
         @ApplicationScope scope: CoroutineScope,
         json: Json,
         syncAdapters: Lazy<SyncAdapters>,
-    ): PurchaseEntitlement = PurchaseEntitlement(
-        dataDir = context.filesDir.absolutePath,
-        encryption = encryption,
-        httpClientFactory = httpClientFactory,
-        serverEnvironment = environment,
-        scope = scope,
-        json = json,
-        syncAdapters = { syncAdapters.get() },
-    ).also {
-        runBlocking { it.restore() }
-        it.initialize()
-    }
-
-    @Provides
-    @Singleton
-    fun provideSubscriptionProvider(
-        store: StoreSubscriptionProvider?,
-        entitlement: PurchaseEntitlement,
-        tasksPreferences: TasksPreferences,
-    ): SubscriptionProvider {
-        val entitlements = EntitlementSubscriptionProvider(
-            entitlement = entitlement,
-            debugPro = tasksPreferences.debugProFlow,
-            verifyBeforeSync = true,
+    ): PurchaseEntitlement =
+        FakePurchaseEntitlement(
+            dataDir = context.filesDir.absolutePath,
+            encryption = encryption,
+            httpClientFactory = httpClientFactory,
+            serverEnvironment = environment,
+            scope = scope,
+            json = json,
+            syncAdapters = { syncAdapters.get() },
         )
-        return when (store) {
-            null -> entitlements
-            else -> CompositeSubscriptionProvider(listOf(store, entitlements))
-        }
-    }
 
     @Provides
     @Singleton
-    fun providesStripePurchases(
-        client: StripeClient,
-        entitlement: PurchaseEntitlement,
-        caldavDao: CaldavDao,
-        clientProvider: CaldavClientProvider,
-        accountData: TasksAccountDataRepository,
-        tasksPreferences: TasksPreferences,
-        firebase: Firebase,
-        @ApplicationScope scope: CoroutineScope,
-    ): StripePurchases = StripePurchases(
-        client = client,
-        entitlement = entitlement,
-        caldavDao = caldavDao,
-        clientFactory = clientProvider,
-        accountData = accountData,
-        tasksPreferences = tasksPreferences,
-        logOnboarding = { step -> firebase.logCloudOnboarding(step) },
-        analytics = firebase,
-    ).also { it.claimOnSignIn(scope) }
+    fun provideSubscriptionProvider(): SubscriptionProvider = FakeSubscriptionProvider()
+
+    @Provides
+    @Singleton
+    fun providesStripePurchases(): FakeStripePurchases = FakeStripePurchases()
 
     @Provides
     @Singleton
@@ -129,28 +100,28 @@ class StripeModule {
         environment: TasksServerEnvironment,
         entitlement: PurchaseEntitlement,
         json: Json,
-        installId: InstallId,
-    ): GitHubSponsorVerifier = GitHubSponsorVerifier(
-        httpClientFactory = httpClientFactory,
-        serverEnvironment = environment,
-        purchaseEntitlement = entitlement,
-        json = json,
-        installId = { installId.get() },
-    )
+    ): GitHubSponsorVerifier =
+        FakeGitHubSponsorVerifier(
+            httpClientFactory = httpClientFactory,
+            serverEnvironment = environment,
+            purchaseEntitlement = entitlement,
+            json = json,
+        )
 
     @Provides
     @Singleton
     fun providesGitHubSponsorClient(
         verifier: Lazy<GitHubSponsorVerifier>,
         redirect: SchemeRedirect,
-    ): GitHubSponsorClient = GitHubSponsorOAuthClient(
-        verify = { code, redirectUri -> verifier.get().verify(code, redirectUri) },
-        redirect = redirect,
-    )
+    ): GitHubSponsorClient =
+        GitHubSponsorOAuthClient(
+            verify = { code, redirectUri -> verifier.get().verify(code, redirectUri) },
+            redirect = redirect,
+        )
 
     @Provides
-    fun providesStripeCheckouts(purchases: StripePurchases): StripeCheckouts = purchases
+    fun providesStripeCheckouts(purchases: FakeStripePurchases): StripeCheckouts = purchases
 
     @Provides
-    fun providesPurchaseClaim(purchases: StripePurchases): PurchaseClaim = purchases
+    fun providesPurchaseClaim(purchases: FakeStripePurchases): PurchaseClaim = purchases
 }

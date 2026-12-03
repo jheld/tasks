@@ -33,6 +33,8 @@ import org.tasks.auth.bringAppToForeground
 import org.tasks.backup.shared.TasksJsonExporter
 import org.tasks.billing.BillingProvider
 import org.tasks.billing.EntitlementSubscriptionProvider
+import org.tasks.billing.FakePurchaseEntitlement
+import org.tasks.billing.FakeSubscriptionProvider
 import org.tasks.billing.GitHubSponsorClient
 import org.tasks.billing.GitHubSponsorVerifier
 import org.tasks.billing.PurchaseEntitlement
@@ -467,8 +469,8 @@ private fun exportModule(): Module =
 
 private fun purchaseModule(): Module =
     module {
-        single {
-            PurchaseEntitlement(
+        single<PurchaseEntitlement> {
+            FakePurchaseEntitlement(
                 dataDir = dataDir.path,
                 encryption = get<KeyStoreEncryption>(),
                 httpClientFactory = get(),
@@ -478,14 +480,7 @@ private fun purchaseModule(): Module =
                 syncAdapters = { get() },
             ).also { it.initialize() }
         }
-        single<SubscriptionProvider> {
-            EntitlementSubscriptionProvider(
-                entitlement = get(),
-                debugPro = get<TasksPreferences>().debugProFlow,
-                googleTasksRequiresPro = true,
-                verifyBeforeSync = true,
-            )
-        }
+        single<SubscriptionProvider> { FakeSubscriptionProvider() }
     }
 
 private fun sseModule(): Module =

@@ -158,31 +158,25 @@ class SignInSession(
             val self = coroutineContext.job
             val outcome = try {
                 attempt.run {
-                    if (current === self) {
-                        _state.value = SignInState.Finishing
-                    }
+                    _state.value = SignInState.Finishing
                 }
                 attempt.afterSignIn()
                 SignInState.Finished(SignInOutcome.CREATED)
             } catch (e: CancellationException) {
-                if (current === self) {
-                    _state.value = SignInState.Finished(
-                        if (e is RedirectSupersededException) SignInOutcome.SUPERSEDED else SignInOutcome.CANCELLED
-                    )
-                }
+                _state.value = SignInState.Finished(
+                    if (e is RedirectSupersededException) SignInOutcome.SUPERSEDED else SignInOutcome.CANCELLED
+                )
                 throw e
             } catch (e: PurchaseTokenInUseException) {
                 SignInState.Error.AccountInUse(e.existingAccount)
             } catch (e: WrongAccountException) {
                 SignInState.Error.DifferentAccount(e.existingAccount, e.provider)
             } catch (e: PaymentRequiredException) {
-                if (current === self) {
-                    pendingResume = e.resume
-                        ?.let { resume ->
-                            Attempt(attempt.platform, attempt.source, attempt.paywallSource, attempt.owned, resume, attempt.afterSignIn)
-                        }
-                        ?: attempt
-                }
+                pendingResume = e.resume
+                    ?.let { resume ->
+                        Attempt(attempt.platform, attempt.source, attempt.paywallSource, attempt.owned, resume, attempt.afterSignIn)
+                    }
+                    ?: attempt
                 if (purchaseState.hasSubscription && !purchaseState.hasTasksSubscription) {
                     SignInState.Error.UpgradeRequired
                 } else {
@@ -195,11 +189,9 @@ class SignInSession(
                 }
                 SignInState.Error.Failed(message = e.signInError(), report = e.report())
             }
-            if (current === self) {
-                _state.value = outcome
-                if (outcome is SignInState.Error) {
-                    reportError(outcome, attempt.source)
-                }
+            _state.value = outcome
+            if (outcome is SignInState.Error) {
+                reportError(outcome, attempt.source)
             }
         }
         current = job

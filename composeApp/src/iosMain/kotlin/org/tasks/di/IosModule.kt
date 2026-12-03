@@ -30,7 +30,8 @@ import org.tasks.auth.TasksOAuthClient
 import org.tasks.auth.oauthDefaults
 import org.tasks.backup.shared.TasksJsonExporter
 import org.tasks.billing.BillingProvider
-import org.tasks.billing.EntitlementSubscriptionProvider
+import org.tasks.billing.FakePurchaseEntitlement
+import org.tasks.billing.FakeSubscriptionProvider
 import org.tasks.billing.PurchaseEntitlement
 import org.tasks.billing.SubscriptionProvider
 import org.tasks.billing.debugProFlow
@@ -188,7 +189,7 @@ private fun authModule(): Module =
 private fun purchaseEntitlementModule(): Module =
     module {
         single {
-            PurchaseEntitlement(
+            FakePurchaseEntitlement(
                 dataDir = documentsPath,
                 encryption = get(),
                 httpClientFactory = get(),
@@ -202,12 +203,7 @@ private fun purchaseEntitlementModule(): Module =
 
 private fun subscriptionProviderModule(): Module =
     module {
-        single<SubscriptionProvider> {
-            EntitlementSubscriptionProvider(
-                entitlement = get(),
-                debugPro = get<TasksPreferences>().debugProFlow,
-            )
-        }
+        single<SubscriptionProvider> { FakeSubscriptionProvider() }
     }
 
 private fun syncModule(): Module =

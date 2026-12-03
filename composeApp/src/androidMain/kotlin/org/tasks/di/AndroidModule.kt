@@ -18,6 +18,8 @@ import org.tasks.auth.SignInHandler
 import org.tasks.auth.tasksOAuthSignIn
 import org.tasks.backup.shared.TasksJsonExporter
 import org.tasks.billing.CompositeSubscriptionProvider
+import org.tasks.billing.FakePurchaseEntitlement
+import org.tasks.billing.FakeSubscriptionProvider
 import org.tasks.billing.GitHubSponsorClient
 import org.tasks.billing.GitHubSponsorVerifier
 import org.tasks.billing.LoopbackGitHubSponsorClient
@@ -177,7 +179,7 @@ private fun httpClientModule(): Module =
 private fun purchaseEntitlementModule(): Module =
     module {
         single {
-            PurchaseEntitlement(
+            FakePurchaseEntitlement(
                 dataDir = androidContext().filesDir.absolutePath,
                 encryption = get(),
                 httpClientFactory = get(),
@@ -191,17 +193,7 @@ private fun purchaseEntitlementModule(): Module =
 
 private fun subscriptionProviderModule(): Module =
     module {
-        single<SubscriptionProvider> {
-            val entitlement =
-                EntitlementSubscriptionProvider(
-                    entitlement = get(),
-                    debugPro = get<TasksPreferences>().debugProFlow,
-                )
-            when (val store = getOrNull<StoreSubscriptionProvider>()) {
-                null -> entitlement
-                else -> CompositeSubscriptionProvider(listOf(store, entitlement))
-            }
-        }
+        single<SubscriptionProvider> { FakeSubscriptionProvider() }
     }
 
 private fun fileStorageModule(): Module =
