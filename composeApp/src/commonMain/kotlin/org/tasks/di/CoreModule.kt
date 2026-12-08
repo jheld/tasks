@@ -137,6 +137,7 @@ import org.tasks.viewmodel.ReminderChange
 import org.tasks.viewmodel.SortSettingsViewModel
 import org.tasks.viewmodel.TaskDefaultsViewModel
 import org.tasks.viewmodel.TaskEditViewModel
+import org.tasks.viewmodel.TaskListOptionsViewModel
 import org.tasks.viewmodel.TaskListViewModel
 import org.tasks.board.BoardViewModel
 import org.tasks.filters.Filter
@@ -696,6 +697,11 @@ val coreModule: Module = module {
             tasksPreferences = get(),
             subscriptionProvider = get(),
             caldavUrl = get<org.tasks.auth.TasksServerEnvironment>().caldavUrl,
+        )
+    }
+    viewModel {
+        TaskListOptionsViewModel(
+            appPreferences = get(),
         )
     }
     viewModel {

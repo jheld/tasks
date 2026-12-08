@@ -214,6 +214,7 @@ import org.tasks.compose.settings.NotificationsDetail
 import org.tasks.compose.settings.TaskDefaultsDetail
 import org.tasks.compose.settings.DateAndTimeScreenCallbacks
 import org.tasks.compose.settings.DateAndTimeScreenState
+import org.tasks.compose.settings.TaskListOptionsScreen
 import org.tasks.compose.settings.LinkDesktopScreen
 import org.tasks.compose.settings.ListSettingsScreen
 import org.tasks.compose.settings.TagSettingsScreen
@@ -3139,6 +3140,13 @@ private fun SettingsScreen(
                             onSignIn = onAddAccountClick,
                             onSubscribe = onUpgradeClick,
                             onAddAccount = onAddAccountClick,
+                        )
+                    }
+                    is org.tasks.compose.settings.SettingsDestination.TaskList -> {
+                        TaskListOptionsScreen(
+                            onNavigateBack = {
+                                scope.launch { navigator.navigateBack() }
+                            },
                         )
                     }
                     is org.tasks.compose.settings.SettingsDestination.LookAndFeel -> {
