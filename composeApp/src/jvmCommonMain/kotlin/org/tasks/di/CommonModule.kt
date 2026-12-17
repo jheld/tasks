@@ -114,6 +114,13 @@ import org.tasks.viewmodel.ReminderChange
 import org.tasks.viewmodel.SortSettingsViewModel
 import org.tasks.viewmodel.TaskEditViewModel
 import org.tasks.viewmodel.TaskListViewModel
+import org.tasks.viewmodel.TasksAccountViewModel
+import org.tasks.viewmodel.EtebaseCalendarSettingsViewModel
+import org.tasks.viewmodel.MicrosoftListSettingsViewModel
+import org.tasks.viewmodel.EtebaseAccountSettingsViewModel
+import org.tasks.viewmodel.ProCardViewModel
+import org.tasks.viewmodel.TagSettingsViewModel
+import org.tasks.compose.settings.NavigationDrawerCustomizationViewModel
 import java.util.Locale
 
 val commonModule =
@@ -242,4 +249,5 @@ val commonModule =
             )
         }
         viewModelOf(::DateAndTimeViewModel)
+        viewModelOf(::NavigationDrawerCustomizationViewModel)
     }

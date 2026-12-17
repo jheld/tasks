@@ -83,6 +83,8 @@ import org.tasks.location.LocationService
 import org.tasks.location.MapPosition
 import org.tasks.notifications.CancelReason
 import org.tasks.notifications.Notifier
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.Preferences as DataStorePreferences
 import org.tasks.preferences.AppPreferences
 import org.tasks.preferences.DEFAULT_ALARMS_JSON
 import org.tasks.preferences.DataStoreQueryPreferences
@@ -306,7 +308,13 @@ internal class DefaultAppPreferences(
     TaskRecurrenceWritePrefs by TaskRecurrenceWriteDelegate(tasksPreferences),
     LookAndFeelPrefs by LookAndFeelPreferencesDelegate(tasksPreferences),
     DrawerPrefs by DrawerPreferencesDelegate(tasksPreferences),
-    DatePickerPrefs by DatePickerPreferencesDelegate(tasksPreferences)
+    DatePickerPrefs by DatePickerPreferencesDelegate(tasksPreferences) {
+    override suspend fun getBoolean(key: DataStorePreferences.Key<Boolean>, defaultValue: Boolean): Boolean =
+        tasksPreferences.get(key, defaultValue)
+
+    override suspend fun setBoolean(key: DataStorePreferences.Key<Boolean>, value: Boolean): Unit =
+        tasksPreferences.set(key, value)
+}
 
 internal class NotificationReadDelegate(
     private val tasksPreferences: TasksPreferences,
